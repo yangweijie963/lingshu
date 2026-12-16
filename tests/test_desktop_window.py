@@ -136,11 +136,31 @@ def test_run_desktop_no_open_still_serves_until_interrupt(
     assert opened["n"] == 0
 
 
-def test_launcher_scripts_exist() -> None:
+def test_launcher_scripts_exist_and_ascii_safe() -> None:
+    """Chinese Windows WSH/cmd parse .vbs/.bat as system ANSI (often GBK).
+
+    UTF-8 Chinese in those files causes compile/parse errors (e.g. unterminated
+    string). Keep launcher *contents* pure ASCII; Chinese filenames are fine.
+    """
     root = Path(__file__).resolve().parents[1]
-    vbs = (root / "启动灵枢电脑端.vbs").read_text(encoding="utf-8")
-    bat = (root / "启动灵枢电脑端.bat").read_text(encoding="utf-8")
-    assert "pythonw.exe" in vbs
-    assert "lingshu desktop" in vbs
-    assert "pythonw.exe" in bat
-    assert "启动灵枢电脑端.vbs" in bat
+    launchers = [
+        root / "启动灵枢电脑端.vbs",
+        root / "启动灵枢电脑端.bat",
+    ]
+    for path in launchers:
+        assert path.is_file(), path.name
+        raw = path.read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), f"{path.name} must not have UTF-8 BOM"
+        try:
+            text = raw.decode("ascii")
+        except UnicodeDecodeError as exc:
+            pytest.fail(f"{path.name} must be pure ASCII for GBK script hosts: {exc}")
+        assert "pythonw.exe" in text
+        assert "lingshu desktop" in text
+        # No non-ASCII that would slip past a loose check
+        assert all(ord(ch) < 128 for ch in text)
+
+    vbs = (root / "启动灵枢电脑端.vbs").read_text(encoding="ascii")
+    assert "WScript.Shell" in vbs
+    assert "sh.Run" in vbs
+    assert ", 0, True)" in vbs  # hidden window, wait for exit
