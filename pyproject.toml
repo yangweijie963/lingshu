@@ -37,6 +37,10 @@ dev = [
 [project.scripts]
 lingshu = "lingshu.cli:main"
 
+# Windows 上 gui-scripts 生成无控制台入口（.venv\Scripts\lingshu-desktop.exe）
+[project.gui-scripts]
+lingshu-desktop = "lingshu.desktop:main"
+
 [build-system]
 requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"

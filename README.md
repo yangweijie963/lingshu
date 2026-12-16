@@ -34,7 +34,7 @@
 
 ```bash
 # 克隆仓库
-git clone https://github.com/yangweijie-ywj/lingshu.git
+git clone https://github.com/yangweijie963/lingshu.git
 cd lingshu
 
 # 创建虚拟环境并安装
@@ -107,21 +107,24 @@ REPL 内命令：`/help` `/config` `/tools` `/clear` `/exit`
 
 ## Windows 电脑端桌面 App
 
-```bash
-# 安装（Windows）
+独立应用窗口（标题「灵枢」），不是系统浏览器。安装与双击启动见 [`docs/windows-desktop.md`](docs/windows-desktop.md)。
+
+```bat
+REM 安装到 E:\software（示例）
+cd /d E:\software
+git clone https://github.com/yangweijie963/lingshu.git
+cd lingshu
 python -m venv .venv
 .venv\Scripts\activate
 pip install -e .
-pip install -e ".[desktop]"   # 可选：原生窗口，否则用浏览器打开
+pip install -e ".[desktop]"
 
-# 启动图形界面（同伴服务 + 三栏 UI）
-lingshu desktop -w .
-# 无密钥联调：lingshu desktop --mock
+REM 日常：双击 启动灵枢电脑端.vbs（无控制台黑窗）
+REM 调试：lingshu desktop -w .
+REM 无密钥联调：lingshu desktop --mock
 ```
 
-界面打开 `http://127.0.0.1:17820/app/`：左侧项目与会话、中间对话、右侧按文件审阅改动（含未跟踪）；运行中可中断任务。点「手机遥控」显示二维码与 6 位邀请码；安卓会话详情有「改动」页与中断按钮，共用 `/v1/workspace/diff`。
-
-完整说明见 [`docs/windows-desktop.md`](docs/windows-desktop.md)。
+窗口内是三栏 UI：左侧项目与会话、中间对话、右侧按文件审阅改动（含未跟踪）；运行中可中断。点「手机遥控」显示二维码与邀请码。关掉窗口后本地服务停止，不再占用 17820。
 
 ## 安卓 App（Codex 同伴模式）
 
@@ -130,10 +133,11 @@ lingshu desktop -w .
 ### 电脑端（二选一）
 
 ```bash
-# 推荐：桌面 App（含 /app 界面与手机遥控二维码）
+# 推荐：双击 启动灵枢电脑端.vbs（独立窗口，无控制台黑窗）
+# 或命令行：
 lingshu desktop
 
-# 或仅 HTTP 服务
+# 或仅 HTTP 服务（调试用）
 lingshu serve
 # 可选：--host 0.0.0.0 --port 17820 --mock
 
