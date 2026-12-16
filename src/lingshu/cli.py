@@ -22,7 +22,7 @@ app = typer.Typer(
     add_completion=False,
     no_args_is_help=False,
     pretty_exceptions_show_locals=False,
-    help="灵枢 — 中文优先的终端 AI 编程助手。子命令：desktop / serve / phone-link / cloud / repl",
+    help="灵枢 — 中文优先的终端 AI 编程助手。子命令：desktop / serve / phone-link / cloud / repl / smoke",
 )
 
 commands = typer.Typer(
@@ -32,7 +32,7 @@ commands = typer.Typer(
     help="灵枢子命令",
 )
 
-COMMAND_NAMES = {"repl", "serve", "desktop", "phone-link", "cloud"}
+COMMAND_NAMES = {"repl", "serve", "desktop", "phone-link", "cloud", "smoke"}
 
 
 def main() -> None:
@@ -303,6 +303,15 @@ def phone_link_cmd(
         console = make_console()
         print_error(console, str(exc))
         raise typer.Exit(1)
+
+
+@commands.command("smoke")
+def smoke_cmd() -> None:
+    """运行内置冒烟测试（不访问网络）。等价于 python -m lingshu.smoke。"""
+    from lingshu.smoke import smoke_test
+
+    ok = smoke_test()
+    raise typer.Exit(0 if ok else 1)
 
 
 if __name__ == "__main__":

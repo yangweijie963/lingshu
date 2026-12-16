@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from lingshu.textcodec import decode_text_with_encoding, is_mostly_binary
 from lingshu.tools.base import ToolContext, ToolRegistry, ToolSpec, err, ok, safe_path
 
 _MAX_BYTES = 256_000
@@ -16,10 +17,9 @@ def _read_file(ctx: ToolContext, args: dict) -> str:
     data = path.read_bytes()
     if len(data) > _MAX_BYTES:
         return err(f"文件过大（>{_MAX_BYTES} 字节），请用 offset/limit 分段读取", size=len(data))
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return err("无法按 UTF-8 解码，可能是二进制文件")
+    if is_mostly_binary(data):
+        return err("文件看起来像二进制，无法作为文本读取", size=len(data))
+    text, encoding = decode_text_with_encoding(data)
 
     lines = text.splitlines()
     offset = int(args.get("offset") or 1)
@@ -35,6 +35,7 @@ def _read_file(ctx: ToolContext, args: dict) -> str:
         total_lines=len(lines),
         shown_from=offset,
         shown_to=min(end, len(lines)),
+        encoding=encoding,
         content=numbered,
     )
 
@@ -60,16 +61,21 @@ def _str_replace(ctx: ToolContext, args: dict) -> str:
         return err("需要 old_string 与 new_string")
     if not path.exists():
         return err(f"文件不存在: {path.relative_to(ctx.workdir)}")
-    text = path.read_text(encoding="utf-8")
+    raw = path.read_bytes()
+    if is_mostly_binary(raw):
+        return err("文件看起来像二进制，无法做文本替换")
+    text, encoding = decode_text_with_encoding(raw)
     count = text.count(old)
     if count == 0:
         return err("未找到 old_string，请先 read_file 核对原文")
     if count > 1 and not replace_all:
         return err(f"old_string 出现 {count} 次，请提供更唯一的上下文，或设 replace_all=true")
     updated = text.replace(old, new) if replace_all else text.replace(old, new, 1)
-    path.write_text(updated, encoding="utf-8", newline="\n")
+    # 保留原文件编码，避免把 GBK 日志误写成 UTF-8
+    write_enc = "utf-8" if encoding in {"utf-8", "utf-8-sig"} else encoding
+    path.write_bytes(updated.encode(write_enc))
     rel = str(path.relative_to(ctx.workdir)).replace("\\", "/")
-    return ok(path=rel, replacements=count if replace_all else 1)
+    return ok(path=rel, replacements=count if replace_all else 1, encoding=write_enc)
 
 
 def register(registry: ToolRegistry) -> None:

@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from lingshu.textcodec import decode_text, decode_text_with_encoding, is_mostly_binary
+
 _MAX_FILE_DIFF = 64_000
 _MAX_FILES = 200
 _MAX_UNTRACKED_BYTES = 256_000
@@ -153,20 +155,8 @@ def _untracked_diff(root: Path, rel: str) -> str:
             f"--- /dev/null\n+++ b/{rel}\n"
             f"@@ 文件过大（{size} bytes），未展开内容 @@\n"
         )
-    # 优先用 git --no-index（Windows Git 也认 /dev/null）
-    code, out, err = _run_git(
-        root,
-        ["diff", "--no-index", "--", "/dev/null", rel],
-        check=False,
-    )
-    # --no-index 有差异时退出码为 1
-    text = out or ""
-    if text.strip():
-        return text[:_MAX_FILE_DIFF]
-    if code not in {0, 1}:
-        return _synthetic_new_file_diff(rel, path)[:_MAX_FILE_DIFF]
-    if err and not text:
-        return _synthetic_new_file_diff(rel, path)[:_MAX_FILE_DIFF]
+    # 直接读文件合成 diff，避免 git --no-index 输出在 GBK locale 下被误解码；
+    # 也避开 Windows 上 /dev/null 与编码相关的不稳定行为。
     return _synthetic_new_file_diff(rel, path)[:_MAX_FILE_DIFF]
 
 
@@ -175,20 +165,16 @@ def _synthetic_new_file_diff(rel: str, path: Path) -> str:
         raw = path.read_bytes()
     except OSError as exc:
         return f"无法读取 {rel}: {exc}"
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
+    if is_mostly_binary(raw):
         return (
             f"diff --git a/{rel} b/{rel}\n"
             f"new file mode 100644\n"
             f"--- /dev/null\n+++ b/{rel}\n"
-            f"@@ 二进制或非 UTF-8 文件（{len(raw)} bytes）@@\n"
+            f"@@ 二进制文件（{len(raw)} bytes）@@\n"
         )
+    text, _enc = decode_text_with_encoding(raw)
     lines = text.splitlines()
     body = "".join(f"+{line}\n" for line in lines)
-    if text and not text.endswith("\n"):
-        # 与 unified diff 习惯一致：最后一行无换行时仍输出内容
-        pass
     n = len(lines) if lines else 0
     header = (
         f"diff --git a/{rel} b/{rel}\n"
@@ -209,16 +195,20 @@ def _synthetic_new_file_diff(rel: str, path: Path) -> str:
 
 
 def _run_git(root: Path, argv: list[str], *, check: bool = True) -> tuple[int, str, str]:
+    # 按字节捕获再解码：避免 text=True 在 GBK Windows 上把 UTF-8 diff 解成乱码
     try:
         completed = subprocess.run(
             ["git", "-c", "core.quotepath=false", *argv],
             cwd=str(root),
             capture_output=True,
-            text=True,
             timeout=30,
         )
     except FileNotFoundError:
         return 127, "", "未找到 git 可执行文件"
     except subprocess.TimeoutExpired:
         return 124, "", "git 命令超时"
-    return completed.returncode, completed.stdout or "", completed.stderr or ""
+    return (
+        completed.returncode,
+        decode_text(completed.stdout or b""),
+        decode_text(completed.stderr or b""),
+    )
