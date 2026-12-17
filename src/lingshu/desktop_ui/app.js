@@ -12,6 +12,8 @@
     threadStatus: "",
     diffFiles: [],
     selectedDiffPath: null,
+    diffRefreshInflight: false,
+    diffRefreshPending: false,
   };
 
   const el = {
@@ -254,12 +256,25 @@
   }
 
   async function refreshDiff() {
+    // 并发防重入：进行中的请求只记 pending，结束后最多再补刷一次
+    if (state.diffRefreshInflight) {
+      state.diffRefreshPending = true;
+      return;
+    }
+    state.diffRefreshInflight = true;
     try {
-      const data = await api("/v1/workspace/diff");
-      renderDiffList(data);
-    } catch (err) {
-      el.diffError.hidden = false;
-      el.diffError.textContent = err.message || "加载改动失败";
+      do {
+        state.diffRefreshPending = false;
+        try {
+          const data = await api("/v1/workspace/diff");
+          renderDiffList(data);
+        } catch (err) {
+          el.diffError.hidden = false;
+          el.diffError.textContent = err.message || "加载改动失败";
+        }
+      } while (state.diffRefreshPending);
+    } finally {
+      state.diffRefreshInflight = false;
     }
   }
 
@@ -364,7 +379,8 @@
       updateApprovalBanner();
       if (el.approvalDialog.open) el.approvalDialog.close();
     }
-    if (kind === "tool_result" || kind === "done" || kind === "interrupted") {
+    // 历史回放（initial）不刷 diff：selectThread 末尾会统一 refreshDiff 一次
+    if (!initial && (kind === "tool_result" || kind === "done" || kind === "interrupted")) {
       refreshDiff().catch(() => {});
     }
     if (kind === "done" || kind === "error" || kind === "interrupted" || kind === "approval_resolved") {

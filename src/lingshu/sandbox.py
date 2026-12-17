@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from lingshu.procutil import windows_no_window_kwargs
+
 DOCKER_IMAGE = "python:3.12-slim"
 _MOUNT_TARGET = "/work"
 _HOST_UID_GID = "65534:65534"
@@ -68,6 +70,7 @@ class DockerRunner:
                 capture_output=True,
                 text=True,
                 timeout=timeout + self.startup_timeout,
+                **windows_no_window_kwargs(),
             )
         except FileNotFoundError as exc:
             raise RuntimeError("未找到 docker，无法在沙箱中执行命令") from exc

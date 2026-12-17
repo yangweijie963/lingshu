@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from lingshu.procutil import windows_no_window_kwargs
 from lingshu.safety import inspect_shell
 from lingshu.textcodec import decode_text
 from lingshu.tools.base import ToolContext, ToolRegistry, ToolSpec, err, ok
@@ -51,6 +52,7 @@ def _host_runner(command: str, cwd: Path, timeout: float) -> tuple[int, str, str
         capture_output=True,
         timeout=timeout,
         env=_sanitized_env(),
+        **windows_no_window_kwargs(),
     )
     return (
         completed.returncode,
@@ -95,6 +97,7 @@ def _git(ctx: ToolContext, argv: list[str]) -> str:
             cwd=str(ctx.workdir),
             capture_output=True,
             timeout=30,
+            **windows_no_window_kwargs(),
         )
     except FileNotFoundError:
         return err("未找到 git 可执行文件")
@@ -109,6 +112,7 @@ def _git(ctx: ToolContext, argv: list[str]) -> str:
             cwd=str(ctx.workdir),
             capture_output=True,
             timeout=30,
+            **windows_no_window_kwargs(),
         )
     except FileNotFoundError:
         return err("未找到 git 可执行文件")

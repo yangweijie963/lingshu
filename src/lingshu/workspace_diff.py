@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from lingshu.procutil import windows_no_window_kwargs
 from lingshu.textcodec import decode_text, decode_text_with_encoding, is_mostly_binary
 
 _MAX_FILE_DIFF = 64_000
@@ -37,7 +38,7 @@ def collect_workspace_diff(workdir: Path) -> dict[str, Any]:
         payload["error"] = (err or out or "git status 失败").strip()
         return payload
 
-    files: list[dict[str, Any]] = []
+    entries: list[dict[str, Any]] = []
     seen: set[str] = set()
     for raw_line in (out or "").splitlines():
         if not raw_line.strip():
@@ -49,13 +50,39 @@ def collect_workspace_diff(workdir: Path) -> dict[str, Any]:
         if path in seen:
             continue
         seen.add(path)
-        if len(files) >= _MAX_FILES:
+        entries.append(entry)
+        if len(entries) >= _MAX_FILES:
             break
-        diff_text = _file_diff(repo_root, path, entry["status"])
+
+    # 一次 git diff HEAD（必要时再一次 --cached），再按文件拆分，减少 Windows 弹窗次数
+    head_map: dict[str, str] = {}
+    cached_map: dict[str, str] = {}
+    tracked = [e for e in entries if e["status"] != "untracked"]
+    if tracked:
+        _c, head_out, _e = _run_git(repo_root, ["diff", "HEAD"])
+        head_map = _split_unified_diffs(head_out or "")
+        missing = [e for e in tracked if e["path"] not in head_map or not head_map[e["path"]].strip()]
+        if missing:
+            _c2, cached_out, _e2 = _run_git(repo_root, ["diff", "--cached"])
+            cached_map = _split_unified_diffs(cached_out or "")
+
+    files: list[dict[str, Any]] = []
+    for entry in entries:
+        path = entry["path"]
+        status = entry["status"]
+        if status == "untracked":
+            diff_text = _untracked_diff(repo_root, path)
+        else:
+            diff_text = head_map.get(path) or cached_map.get(path) or ""
+            if diff_text.strip():
+                diff_text = diff_text[:_MAX_FILE_DIFF]
+            else:
+                # 重命名/稀有状态等拆分失败时回退单文件调用
+                diff_text = _file_diff(repo_root, path, status)
         files.append(
             {
                 "path": path,
-                "status": entry["status"],
+                "status": status,
                 "staged": entry["staged"],
                 "diff": diff_text,
             }
@@ -117,6 +144,47 @@ def _unescape_git_path(value: str) -> str:
         return bytes(value, "utf-8").decode("unicode_escape").encode("latin1").decode("utf-8")
     except (UnicodeDecodeError, UnicodeEncodeError, ValueError):
         return value
+
+
+def _path_from_diff_git_line(line: str) -> str | None:
+    """从 ``diff --git a/… b/…`` 取出 b 侧路径。"""
+    rest = line[len("diff --git ") :].rstrip("\r\n")
+    marker = " b/"
+    idx = rest.rfind(marker)
+    if idx < 0:
+        return None
+    path = rest[idx + len(marker) :]
+    if path.startswith('"') and path.endswith('"'):
+        return _unescape_git_path(path[1:-1])
+    return path
+
+
+def _split_unified_diffs(text: str) -> dict[str, str]:
+    """把多文件 unified diff 拆成 {相对路径: 该文件 diff 文本}。"""
+    chunks: dict[str, str] = {}
+    if not (text or "").strip():
+        return chunks
+    current: str | None = None
+    buf: list[str] = []
+
+    def flush() -> None:
+        nonlocal current, buf
+        if current is not None and buf:
+            chunks[current] = "".join(buf)
+        current = None
+        buf = []
+
+    for line in text.splitlines(keepends=True):
+        if line.startswith("diff --git "):
+            flush()
+            current = _path_from_diff_git_line(line)
+            buf = [line] if current is not None else []
+            if current is None:
+                buf = []
+        elif current is not None:
+            buf.append(line)
+    flush()
+    return chunks
 
 
 def _file_diff(root: Path, rel: str, status: str) -> str:
@@ -202,6 +270,7 @@ def _run_git(root: Path, argv: list[str], *, check: bool = True) -> tuple[int, s
             cwd=str(root),
             capture_output=True,
             timeout=30,
+            **windows_no_window_kwargs(),
         )
     except FileNotFoundError:
         return 127, "", "未找到 git 可执行文件"
