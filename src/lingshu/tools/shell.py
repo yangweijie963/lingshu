@@ -5,7 +5,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from lingshu.procutil import windows_no_window_kwargs
 from lingshu.safety import inspect_shell
+from lingshu.textcodec import decode_text
 from lingshu.tools.base import ToolContext, ToolRegistry, ToolSpec, err, ok
 
 _TIMEOUT = 60
@@ -41,16 +43,22 @@ def _run_shell(ctx: ToolContext, args: dict) -> str:
 
 
 def _host_runner(command: str, cwd: Path, timeout: float) -> tuple[int, str, str]:
+    # 按字节捕获再解码，避免 text=True 在 GBK locale 下对 UTF-8 输出抛
+    # UnicodeDecodeError（常见于 Thread-_readerthread）。
     completed = subprocess.run(
         command,
         shell=True,
         cwd=str(cwd),
         capture_output=True,
-        text=True,
         timeout=timeout,
         env=_sanitized_env(),
+        **windows_no_window_kwargs(),
     )
-    return completed.returncode, completed.stdout or "", completed.stderr or ""
+    return (
+        completed.returncode,
+        decode_text(completed.stdout or b""),
+        decode_text(completed.stderr or b""),
+    )
 
 
 def _sanitized_env() -> dict[str, str]:
@@ -88,28 +96,31 @@ def _git(ctx: ToolContext, argv: list[str]) -> str:
             ["git", "rev-parse", "--show-toplevel"],
             cwd=str(ctx.workdir),
             capture_output=True,
-            text=True,
             timeout=30,
+            **windows_no_window_kwargs(),
         )
     except FileNotFoundError:
         return err("未找到 git 可执行文件")
     except subprocess.TimeoutExpired:
         return err("git 命令超时")
-    if probe.returncode != 0 or not (probe.stdout or "").strip():
+    probe_out = decode_text(probe.stdout or b"")
+    if probe.returncode != 0 or not probe_out.strip():
         return err("当前工作目录不是 git 仓库")
     try:
         completed = subprocess.run(
             ["git", *argv],
             cwd=str(ctx.workdir),
             capture_output=True,
-            text=True,
             timeout=30,
+            **windows_no_window_kwargs(),
         )
     except FileNotFoundError:
         return err("未找到 git 可执行文件")
     except subprocess.TimeoutExpired:
         return err("git 命令超时")
-    out = ((completed.stdout or "") + (completed.stderr or ""))[:_MAX_OUTPUT]
+    out = (decode_text(completed.stdout or b"") + decode_text(completed.stderr or b""))[
+        :_MAX_OUTPUT
+    ]
     if completed.returncode != 0:
         return err(out.strip() or "git 失败", exit_code=completed.returncode)
     return ok(command="git " + " ".join(argv), output=out)

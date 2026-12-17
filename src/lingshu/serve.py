@@ -113,6 +113,31 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/workspace/diff":
             self._json(200, hub.workspace_diff())
             return
+        if path == "/v1/projects":
+            self._json(200, hub.list_projects())
+            return
+        if path == "/v1/workspace/files":
+            rel = (qs.get("path") or [""])[0]
+            query = (qs.get("q") or [""])[0]
+            try:
+                self._json(200, hub.list_workspace_files(path=str(rel or ""), q=str(query or "")))
+            except FileNotFoundError as exc:
+                self._json(404, {"error": str(exc)})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+            return
+        if path == "/v1/workspace/file":
+            rel = (qs.get("path") or [""])[0]
+            if not str(rel or "").strip():
+                self._json(400, {"error": "缺少 path"})
+                return
+            try:
+                self._json(200, hub.read_workspace_file(str(rel)))
+            except FileNotFoundError as exc:
+                self._json(404, {"error": str(exc)})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+            return
         if path.startswith("/v1/threads/") and path.endswith("/events"):
             tid = path.split("/")[3]
             raw_after = (qs.get("after") or ["0"])[0]
@@ -184,6 +209,21 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._json(200, hub.resolve_approval(aid, allow))
                 return
+            if path == "/v1/projects":
+                workdir = str(body.get("path") or body.get("workdir") or "").strip()
+                if not workdir:
+                    self._json(400, {"error": "缺少 path/workdir"})
+                    return
+                # 添加并切换到该项目（桌面端）
+                token = self._extract_token()
+                from_desktop = self.server.hub.is_desktop_token(token or "")
+                self.server.hub.set_workdir(workdir, from_desktop=from_desktop)
+                self._json(200, hub.list_projects())
+                return
+            if path == "/v1/workspace/terminal":
+                command = str(body.get("command") or "").strip()
+                self._json(200, hub.run_terminal(command))
+                return
         except KeyError:
             self._json(404, {"error": "对象不存在"})
             return
@@ -223,6 +263,12 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     from_desktop = self.server.hub.is_desktop_token(token)
                     self.server.hub.set_workdir(workdir, from_desktop=from_desktop)
+                if "auto_approve" in body:
+                    flag = body.get("auto_approve")
+                    if not isinstance(flag, bool):
+                        self._json(400, {"error": "auto_approve 必须是 JSON 布尔"})
+                        return
+                    self.server.hub.set_auto_approve(flag)
                 self._json(200, self.server.hub.status())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})

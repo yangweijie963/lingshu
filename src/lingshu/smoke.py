@@ -9,6 +9,7 @@ from pathlib import Path
 from lingshu.agent import Agent, AgentInterrupted
 from lingshu.config import Settings
 from lingshu.llm import scripted_write_hello
+from lingshu.procutil import windows_no_window_kwargs
 from lingshu.workspace_diff import collect_workspace_diff
 
 
@@ -40,18 +41,21 @@ def smoke_test() -> bool:
             return False
 
         # git 仓库下：未跟踪新文件应出现在 workspace diff
-        subprocess.run(["git", "init"], cwd=workdir, check=True, capture_output=True)
+        _nw = windows_no_window_kwargs()
+        subprocess.run(["git", "init"], cwd=workdir, check=True, capture_output=True, **_nw)
         subprocess.run(
             ["git", "config", "user.email", "smoke@example.com"],
             cwd=workdir,
             check=True,
             capture_output=True,
+            **_nw,
         )
         subprocess.run(
             ["git", "config", "user.name", "smoke"],
             cwd=workdir,
             check=True,
             capture_output=True,
+            **_nw,
         )
         diff = collect_workspace_diff(workdir)
         if not diff.get("is_git"):

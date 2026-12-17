@@ -32,6 +32,7 @@ from lingshu.github import (
     list_repos,
 )
 from lingshu.llm import LLMError, OpenAICompatClient, scripted_write_hello
+from lingshu.procutil import windows_no_window_kwargs
 from lingshu.redact import redact_text
 from lingshu.sandbox import DockerRunner
 
@@ -121,6 +122,7 @@ def _git(argv: list[str], cwd: Path, env: dict[str, str] | None = None, timeout:
         text=True,
         timeout=timeout,
         env={**os.environ, **(env or {})},
+        **windows_no_window_kwargs(),
     )
     out = ((completed.stdout or "") + (completed.stderr or "")).strip()
     if completed.returncode != 0:

@@ -16,9 +16,11 @@ from lingshu.agent import Agent, AgentInterrupted
 from lingshu.config import Settings
 from lingshu.llm import LLMClient, LLMError, OpenAICompatClient, scripted_write_hello
 from lingshu.pairing import PairingStore
+from lingshu.projects import ProjectStore
 from lingshu.prompts import SYSTEM_PROMPT
 from lingshu.redact import redact_text
 from lingshu.workspace_diff import collect_workspace_diff
+from lingshu.workspace_fs import list_workspace, read_workspace_file
 
 
 PAIR_FREE_ATTEMPTS = 5
@@ -119,6 +121,7 @@ class LingshuHub:
         token: str | None = None,
         pairing: PairingStore | None = None,
         threads_path: Path | None = None,
+        projects: ProjectStore | None = None,
     ) -> None:
         self.settings = settings
         self.mock = mock
@@ -133,7 +136,14 @@ class LingshuHub:
         self._pair_failures: dict[str, int] = {}
         self._pair_locked_until: dict[str, float] = {}
         self.threads_path = threads_path or (self.pairing.path.parent / "threads.json")
+        self.projects = projects or ProjectStore(path=self.pairing.path.parent / "projects.json")
+        # 桌面端「帮我批准 / 自动批准」：影响后续 Agent 工具确认
+        self.auto_approve = False
         self._load_threads()
+        try:
+            self.projects.touch(str(self.settings.workdir))
+        except ValueError:
+            pass
 
     @property
     def invite(self) -> str:
@@ -194,6 +204,7 @@ class LingshuHub:
             "host": local_ipv4(),
             "invite": self.invite,
             "phone_control_enabled": True,
+            "auto_approve": bool(self.auto_approve),
         }
 
     def connection_info(self, *, port: int, bind_host: str = "0.0.0.0") -> dict[str, Any]:
@@ -240,6 +251,10 @@ class LingshuHub:
                         state.saved_messages = list(state.agent.messages)
                     state.agent = None
         self._persist_threads()
+        try:
+            self.projects.touch(str(path))
+        except ValueError:
+            pass
         return self.status()
 
     def list_threads(self) -> list[dict[str, Any]]:
@@ -342,6 +357,39 @@ class LingshuHub:
         """电脑端/手机端共用：工作区按文件的改动 diff（含未跟踪）。"""
         return collect_workspace_diff(self.settings.workdir)
 
+    def list_projects(self) -> dict[str, Any]:
+        return {"projects": self.projects.list(current=Path(self.settings.workdir))}
+
+    def add_project(self, workdir: str) -> dict[str, Any]:
+        projects = self.projects.touch(workdir)
+        return {"projects": projects}
+
+    def list_workspace_files(self, *, path: str = "", q: str = "") -> dict[str, Any]:
+        return list_workspace(self.settings.workdir, path=path, q=q)
+
+    def read_workspace_file(self, path: str) -> dict[str, Any]:
+        return read_workspace_file(self.settings.workdir, path)
+
+    def run_terminal(self, command: str) -> dict[str, Any]:
+        """桌面终端：复用 shell 安全检查；用户显式输入的命令自动批准需确认项。"""
+        from lingshu.safety import inspect_shell
+        from lingshu.tools.shell import _host_runner
+
+        cmd = (command or "").strip()
+        if not cmd:
+            raise ValueError("command 不能为空")
+        decision = inspect_shell(cmd)
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        code, stdout, stderr = _host_runner(cmd, Path(self.settings.workdir), 60)
+        return {
+            "command": cmd,
+            "exit_code": code,
+            "stdout": (stdout or "")[:32_000],
+            "stderr": (stderr or "")[:32_000],
+            "cwd": str(self.settings.workdir),
+        }
+
     def post_message(self, tid: str, text: str) -> dict[str, Any]:
         text = (text or "").strip()
         if not text:
@@ -436,7 +484,7 @@ class LingshuHub:
                 self.settings,
                 llm,
                 confirm=confirm,
-                auto_approve=False,
+                auto_approve=bool(self.auto_approve),
                 on_event=on_event,
                 should_cancel=should_cancel,
             )
@@ -458,9 +506,18 @@ class LingshuHub:
                 if rebuilt:
                     state.agent.messages = rebuilt
         else:
-            # 复用已有 Agent 时仍绑定当前会话的中断标志
+            # 复用已有 Agent 时仍绑定当前会话的中断标志与审批模式
             state.agent.should_cancel = lambda: state.cancel.is_set()
+            state.agent.ctx.auto_approve = bool(self.auto_approve)
         return state.agent
+
+    def set_auto_approve(self, enabled: bool) -> dict[str, Any]:
+        self.auto_approve = bool(enabled)
+        with self._lock:
+            for state in self.threads.values():
+                if state.agent is not None:
+                    state.agent.ctx.auto_approve = self.auto_approve
+        return self.status()
 
     def _messages_from_events(self, state: ThreadState) -> list[dict[str, Any]] | None:
         msgs: list[dict[str, Any]] = [

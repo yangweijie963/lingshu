@@ -8,6 +8,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from lingshu.procutil import windows_no_window_kwargs
+
 
 def _adb() -> str:
     env = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
@@ -43,7 +45,13 @@ def keep_reverse(*, port: int = 17820, interval: float = 3.0) -> None:
     print("请保持 USB 连接。断开后重新插上会自动恢复。Ctrl+C 停止。")
     while True:
         try:
-            subprocess.run([adb, "reverse", f"tcp:{port}", f"tcp:{port}"], capture_output=True, text=True, timeout=8)
+            subprocess.run(
+                [adb, "reverse", f"tcp:{port}", f"tcp:{port}"],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                **windows_no_window_kwargs(),
+            )
         except (OSError, subprocess.TimeoutExpired):
             pass
         time.sleep(interval)
