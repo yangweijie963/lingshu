@@ -15,6 +15,13 @@ build/
 *.log
 .DS_Store
 Thumbs.db
+# Windows / PyInstaller / Inno 产物（勿提交二进制）
+*.exe
+*.zip
+SHA256SUMS.txt
+packaging/windows/Output/
+*.toc
+warn-*.txt
 android/.gradle/
 android/build/
 android/app/build/

@@ -27,10 +27,22 @@
 
 ## 环境要求
 
-- Python 3.11+
+- **Windows 电脑端（最终用户）**：Windows 10/11 x64，**无需安装 Python**（使用下方安装包）
+- **开发 / CLI / 源码安装**：Python 3.11+
 - 可选：git（用于 `git_status` / `git_diff`）
 
 ## 安装
+
+### Windows 电脑端（推荐）
+
+从 [GitHub Releases](https://github.com/yangweijie963/lingshu/releases) 下载：
+
+- **`Lingshu-Setup-<version>-x64.exe`** — 一键安装（开始菜单「灵枢」，可选桌面快捷方式）
+- 或 **`Lingshu-<version>-windows-x64-portable.zip`** — 解压运行 `Lingshu.exe`
+
+完整说明见 [`docs/windows-desktop.md`](docs/windows-desktop.md)。
+
+### 源码 / 开发者安装
 
 ```bash
 # 克隆仓库
@@ -107,10 +119,13 @@ REPL 内命令：`/help` `/config` `/tools` `/clear` `/exit`
 
 ## Windows 电脑端桌面 App
 
-独立应用窗口（标题「灵枢」），不是系统浏览器。安装与双击启动见 [`docs/windows-desktop.md`](docs/windows-desktop.md)。
+独立应用窗口（标题「灵枢」），不是系统浏览器。
+
+**最终用户**：安装 [Release 中的 `Lingshu-Setup-*-x64.exe`](https://github.com/yangweijie963/lingshu/releases)（无需 Python）。详见 [`docs/windows-desktop.md`](docs/windows-desktop.md)。
+
+**开发者**（源码）：
 
 ```bat
-REM 安装到 E:\software（示例）
 cd /d E:\software
 git clone https://github.com/yangweijie963/lingshu.git
 cd lingshu
@@ -126,6 +141,8 @@ REM 无密钥联调：lingshu desktop --mock
 
 窗口内是三栏 UI：左侧项目与会话、中间对话、右侧按文件审阅改动（含未跟踪）；运行中可中断。点「手机遥控」显示二维码与邀请码。关掉窗口后本地服务停止，不再占用 17820。
 
+维护者本地打包：`packaging\windows\build_windows.ps1`；CI 见 `.github/workflows/build-windows-installer.yml`。
+
 ## 安卓 App（Codex 同伴模式）
 
 核心是：**电脑执行，手机遥控**。电脑端窗口与手机看到同一批会话。
@@ -133,8 +150,8 @@ REM 无密钥联调：lingshu desktop --mock
 ### 电脑端（二选一）
 
 ```bash
-# 推荐：双击 启动灵枢电脑端.vbs（独立窗口，无控制台黑窗）
-# 或命令行：
+# 推荐：安装包 / 便携版 Lingshu.exe（GitHub Releases）
+# 源码安装：双击 启动灵枢电脑端.vbs，或：
 lingshu desktop
 
 # 或仅 HTTP 服务（调试用）

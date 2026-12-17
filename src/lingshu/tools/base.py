@@ -28,6 +28,12 @@ class ToolContext:
     auto_approve: bool = False
     runner: CommandRunner | None = None
 
+    def __post_init__(self) -> None:
+        # Windows 上 tempfile / 用户 TEMP 常给出 8.3 短路径（如 RUNNER~1）；
+        # Path.resolve() 会展开成长路径。统一在入口规范化，避免后续
+        # relative_to / is_relative_to 因长短路径混用而失败。
+        self.workdir = Path(self.workdir).expanduser().resolve()
+
 
 @dataclass
 class ToolSpec:
@@ -85,12 +91,17 @@ class ToolRegistry:
         return redact_tool_output(path, result)
 
 
+def resolved_workdir(ctx: ToolContext) -> Path:
+    """返回已规范化（expanduser + resolve）的工作目录，兼容 Windows 8.3 短路径。"""
+    return Path(ctx.workdir).expanduser().resolve()
+
+
 def safe_path(ctx: ToolContext, rel: str) -> Path:
     """将用户给定路径解析到 workdir 内；越界则抛错。"""
     if not rel or not str(rel).strip():
         raise ValueError("path 不能为空")
     raw = Path(rel)
-    work = ctx.workdir.resolve()
+    work = resolved_workdir(ctx)
     candidate = raw if raw.is_absolute() else (work / raw)
     resolved = candidate.resolve()
     try:

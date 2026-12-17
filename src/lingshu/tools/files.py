@@ -3,17 +3,29 @@
 from __future__ import annotations
 
 from lingshu.textcodec import decode_text_with_encoding, is_mostly_binary
-from lingshu.tools.base import ToolContext, ToolRegistry, ToolSpec, err, ok, safe_path
+from lingshu.tools.base import (
+    ToolContext,
+    ToolRegistry,
+    ToolSpec,
+    err,
+    ok,
+    resolved_workdir,
+    safe_path,
+)
 
 _MAX_BYTES = 256_000
+
+
+def _rel(ctx: ToolContext, path) -> str:
+    return str(path.relative_to(resolved_workdir(ctx))).replace("\\", "/")
 
 
 def _read_file(ctx: ToolContext, args: dict) -> str:
     path = safe_path(ctx, str(args.get("path", "")))
     if not path.exists():
-        return err(f"文件不存在: {path.relative_to(ctx.workdir)}")
+        return err(f"文件不存在: {_rel(ctx, path)}")
     if path.is_dir():
-        return err(f"这是目录，请用 glob: {path.relative_to(ctx.workdir)}")
+        return err(f"这是目录，请用 glob: {_rel(ctx, path)}")
     data = path.read_bytes()
     if len(data) > _MAX_BYTES:
         return err(f"文件过大（>{_MAX_BYTES} 字节），请用 offset/limit 分段读取", size=len(data))
@@ -31,7 +43,7 @@ def _read_file(ctx: ToolContext, args: dict) -> str:
     sliced = lines[start:end]
     numbered = "\n".join(f"{i + start + 1:>5}|{line}" for i, line in enumerate(sliced))
     return ok(
-        path=str(path.relative_to(ctx.workdir)).replace("\\", "/"),
+        path=_rel(ctx, path),
         total_lines=len(lines),
         shown_from=offset,
         shown_to=min(end, len(lines)),
@@ -48,7 +60,7 @@ def _write_file(ctx: ToolContext, args: dict) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = content if isinstance(content, str) else str(content)
     path.write_text(text, encoding="utf-8", newline="\n")
-    rel = str(path.relative_to(ctx.workdir)).replace("\\", "/")
+    rel = _rel(ctx, path)
     return ok(path=rel, bytes=len(text.encode("utf-8")), lines=text.count("\n") + (1 if text else 0))
 
 
@@ -60,7 +72,7 @@ def _str_replace(ctx: ToolContext, args: dict) -> str:
     if old is None or new is None:
         return err("需要 old_string 与 new_string")
     if not path.exists():
-        return err(f"文件不存在: {path.relative_to(ctx.workdir)}")
+        return err(f"文件不存在: {_rel(ctx, path)}")
     raw = path.read_bytes()
     if is_mostly_binary(raw):
         return err("文件看起来像二进制，无法做文本替换")
@@ -74,7 +86,7 @@ def _str_replace(ctx: ToolContext, args: dict) -> str:
     # 保留原文件编码，避免把 GBK 日志误写成 UTF-8
     write_enc = "utf-8" if encoding in {"utf-8", "utf-8-sig"} else encoding
     path.write_bytes(updated.encode(write_enc))
-    rel = str(path.relative_to(ctx.workdir)).replace("\\", "/")
+    rel = _rel(ctx, path)
     return ok(path=rel, replacements=count if replace_all else 1, encoding=write_enc)
 
 

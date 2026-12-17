@@ -101,7 +101,6 @@ samples.push(renderMarkdown("普通路径 src\\\\lingshu\\\\app.js"));
 console.log(JSON.stringify(samples));
 """
     import json
-    import os
     import subprocess
     import tempfile
 
@@ -118,7 +117,15 @@ console.log(JSON.stringify(samples));
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "md_harness.js"
         path.write_text(harness, encoding="utf-8")
-        out = subprocess.check_output([node, str(path)], text=True)
+        # 显式 UTF-8：Windows GBK 代码页下 text=True 会把中文输出解错/抛错
+        completed = subprocess.run(
+            [node, str(path)],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+        out = completed.stdout or ""
     rendered = json.loads(out)
     assert '<h1 class="md-h1">' in rendered[0]
     assert "标题一" in rendered[0]

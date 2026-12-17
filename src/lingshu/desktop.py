@@ -56,17 +56,20 @@ def _resolve_desktop_icon_path() -> Path | None:
 
     1. ``LINGSHU_ICON_PATH``
     2. ``cwd/lingshu.ico``（用户安装目录常见）
-    3. 仓库根目录 ``lingshu.ico``
-    4. 包内 ``desktop_ui/lingshu.ico``（兜底）
+    3. 包内 / 冻结包 ``desktop_ui/lingshu.ico``（``get_desktop_icon_path()``）
+    4. 非冻结时仓库根目录 ``lingshu.ico``
     """
+    from lingshu.resources import get_desktop_icon_path, is_frozen
+
     candidates: list[Path] = []
     env = (os.environ.get("LINGSHU_ICON_PATH") or "").strip()
     if env:
         candidates.append(Path(env).expanduser())
     candidates.append(Path.cwd() / "lingshu.ico")
-    # src/lingshu/desktop.py → parents[2] == 仓库根
-    candidates.append(Path(__file__).resolve().parents[2] / "lingshu.ico")
-    candidates.append(Path(__file__).resolve().parent / "desktop_ui" / "lingshu.ico")
+    candidates.append(get_desktop_icon_path())
+    if not is_frozen():
+        # src/lingshu/desktop.py → parents[2] == 仓库根
+        candidates.append(Path(__file__).resolve().parents[2] / "lingshu.ico")
 
     seen: set[str] = set()
     for path in candidates:

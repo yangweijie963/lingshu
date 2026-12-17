@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -145,6 +146,7 @@ def test_events_mark_truncated(hub_server) -> None:
     assert len(payload["events"]) == 400
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits not supported on Windows")
 def test_companion_json_mode_600(tmp_path: Path) -> None:
     path = tmp_path / "companion.json"
     store = PairingStore(path=path)

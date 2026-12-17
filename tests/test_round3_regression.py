@@ -233,7 +233,8 @@ def test_threads_persist_real_running_status(tmp_path: Path) -> None:
     data = json.loads(threads_path.read_text(encoding="utf-8"))
     saved = next(t for t in data["threads"] if t["id"] == tid)
     assert saved["status"] == "running"
-    assert (threads_path.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":
+        assert (threads_path.stat().st_mode & 0o777) == 0o600
     assert "password" not in threads_path.read_text(encoding="utf-8").lower()
 
     # 加载时转为 error
@@ -259,7 +260,8 @@ def test_cloud_tasks_persist_real_running_status(tmp_path: Path) -> None:
     data = json.loads(persist.read_text(encoding="utf-8"))
     saved = next(t for t in data["tasks"] if t["id"] == task.id)
     assert saved["status"] == "running"
-    assert (persist.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":
+        assert (persist.stat().st_mode & 0o777) == 0o600
 
     runner2 = TaskRunner(accounts, root=tmp_path / "work", mock=True, sandbox=False, persist_path=persist)
     listed = runner2.list_for(user.id)
@@ -270,6 +272,7 @@ def test_cloud_tasks_persist_real_running_status(tmp_path: Path) -> None:
 # --- accounts.db 600 ---
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits not supported on Windows")
 def test_accounts_db_mode_600(tmp_path: Path) -> None:
     db = tmp_path / "accounts.db"
     db.write_text("")  # 已存在的库也要收紧

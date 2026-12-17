@@ -14,10 +14,11 @@ def test_safe_path_in_workdir():
         ctx = ToolContext(workdir=workdir)
 
         allowed = safe_path(ctx, "foo.txt")
-        assert allowed == workdir / "foo.txt"
+        # Windows TEMP 可能是 8.3 短路径；safe_path / ToolContext 一律 resolve
+        assert allowed == workdir.resolve() / "foo.txt"
 
         allowed = safe_path(ctx, "sub/bar.py")
-        assert allowed == workdir / "sub" / "bar.py"
+        assert allowed == workdir.resolve() / "sub" / "bar.py"
 
 
 def test_safe_path_reject_escape():

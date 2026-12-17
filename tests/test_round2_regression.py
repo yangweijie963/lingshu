@@ -212,7 +212,8 @@ def test_threads_persist_across_hub_restart(tmp_path: Path) -> None:
     assert state is not None
     hub1._push(state, "user", {"text": "你好"})
     assert threads_path.is_file()
-    assert (threads_path.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":
+        assert (threads_path.stat().st_mode & 0o777) == 0o600
 
     hub2 = LingshuHub(settings, mock=True, pairing=pairing, threads_path=threads_path)
     got = hub2.get_thread(tid)
@@ -237,7 +238,8 @@ def test_cloud_tasks_persist(tmp_path: Path) -> None:
 
         time.sleep(0.05)
     assert persist.is_file()
-    assert (persist.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":
+        assert (persist.stat().st_mode & 0o777) == 0o600
 
     runner2 = TaskRunner(accounts, root=tmp_path / "work", mock=True, sandbox=False, persist_path=persist)
     listed = runner2.list_for(user.id)
