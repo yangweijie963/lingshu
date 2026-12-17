@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,26 +7,45 @@
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="app.css" />
 </head>
-<body class="review-closed">
+<body>
   <div id="app">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-top">
-        <span class="brand-mark">灵枢</span>
-        <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="折叠侧栏" aria-label="折叠侧栏">☰</button>
+        <button type="button" class="brand-btn" id="btn-brand" title="灵枢">
+          <span class="brand-mark">灵枢</span><span class="brand-caret">⌄</span>
+        </button>
+        <div class="sidebar-top-actions">
+          <button type="button" class="icon-btn" id="btn-notify" title="待审批">🔔</button>
+          <button type="button" class="icon-btn" id="btn-search" title="搜索">🔍</button>
+          <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="折叠侧栏">☰</button>
+        </div>
+      </div>
+      <div class="sidebar-search" id="sidebar-search" hidden>
+        <input id="search-input" type="search" placeholder="搜索会话或项目…" />
       </div>
 
-      <button type="button" class="nav-new" id="btn-new-thread" title="新建会话">
-        <span class="nav-ico" aria-hidden="true">✎</span>
-        <span>新建会话</span>
-      </button>
+      <nav class="sidebar-nav">
+        <button type="button" class="nav-item" id="btn-new-thread"><span class="nav-ico">✎</span>新聊天</button>
+        <button type="button" class="nav-item" id="btn-nav-library"><span class="nav-ico">📚</span>资料库</button>
+        <button type="button" class="nav-item" id="btn-nav-review"><span class="nav-ico">▤</span>代码审查</button>
+        <button type="button" class="nav-item" id="btn-nav-plugins"><span class="nav-ico">◇</span>插件</button>
+        <div class="nav-more-wrap">
+          <button type="button" class="nav-item" id="btn-nav-more"><span class="nav-ico">⋯</span>更多</button>
+          <div class="more-menu" id="more-menu" hidden>
+            <button type="button" id="btn-menu-theme">切换深浅主题</button>
+            <button type="button" id="btn-connection">手机遥控</button>
+            <button type="button" id="btn-show-workdir">切换工作目录</button>
+            <button type="button" id="btn-menu-refresh">刷新工作区</button>
+          </div>
+        </div>
+      </nav>
 
       <div class="sidebar-section">
-        <div class="section-label">项目</div>
-        <div class="project-row" id="project-row" title="">
-          <span class="nav-ico" aria-hidden="true">📁</span>
-          <span class="project-name" id="project-name">—</span>
-          <button type="button" class="link-btn" id="btn-show-workdir">切换</button>
+        <div class="section-label-row">
+          <span class="section-label">项目</span>
+          <button type="button" class="icon-btn tiny" id="btn-add-project" title="添加项目">+</button>
         </div>
+        <ul id="project-list" class="project-list"></ul>
         <div class="workdir-editor" id="workdir-editor" hidden>
           <p class="muted" id="workdir-label">工作目录</p>
           <div class="row">
@@ -34,16 +53,24 @@
             <button type="button" class="btn" id="btn-workdir">应用</button>
           </div>
         </div>
+      </div>
+
+      <div class="sidebar-section grow">
+        <div class="section-label">最近</div>
         <ul id="thread-list" class="thread-list"></ul>
       </div>
 
       <div class="sidebar-footer">
-        <button type="button" class="nav-foot" id="btn-connection">手机遥控</button>
-        <div class="top-meta" id="top-meta">连接中…</div>
+        <button type="button" class="foot-phone" id="btn-footer-connection" title="手机遥控">
+          <span class="avatar-dot"></span>
+          <span>手机遥控</span>
+          <span class="foot-meta" id="top-meta">连接中…</span>
+        </button>
+        <button type="button" class="icon-btn" id="btn-theme-toggle" title="切换主题">◐</button>
       </div>
     </aside>
 
-    <div class="main-column">
+    <div class="main-column is-empty">
       <header class="main-topbar">
         <div class="main-top-left">
           <h1 id="thread-title">选择或新建会话</h1>
@@ -51,7 +78,7 @@
         </div>
         <div class="main-top-right">
           <button type="button" class="btn danger ghost" id="btn-interrupt" hidden>中断</button>
-          <button type="button" class="btn ghost" id="btn-toggle-review" title="审阅面板">审阅</button>
+          <button type="button" class="icon-btn" id="btn-toggle-review" title="工作台">▥</button>
         </div>
       </header>
 
@@ -64,17 +91,22 @@
       <div class="main-pane">
         <div class="main-body" id="main-body">
           <div id="empty-state" class="empty-state">
-            <h2 id="empty-title">我们该做什么？</h2>
-            <p class="empty-hint muted">描述任务，或先新建会话</p>
+            <h2 id="empty-title">和 灵枢 一起工作</h2>
+            <p class="empty-hint muted">描述任务，直接开始</p>
           </div>
           <div id="chat-log" class="chat-log" hidden></div>
         </div>
 
         <div class="composer-dock">
           <form id="chat-form" class="composer">
-            <textarea id="chat-input" rows="1" placeholder="描述任务，例如：修复测试失败并提交说明…" disabled></textarea>
+            <textarea id="chat-input" rows="1" placeholder="和 灵枢 一起工作" disabled></textarea>
             <div class="composer-toolbar">
               <div class="composer-left">
+                <button type="button" class="icon-btn" id="btn-composer-plus" title="快捷">+</button>
+                <select id="approve-mode" class="approve-select" title="审批模式">
+                  <option value="ask">帮我批准</option>
+                  <option value="auto">自动批准</option>
+                </select>
                 <span class="ctx-chip" id="composer-project" title="">📁 —</span>
               </div>
               <div class="composer-right">
@@ -91,33 +123,94 @@
     </div>
 
     <aside class="review-pane" id="review-pane">
-      <div class="review-head">
-        <div class="review-head-left">
-          <strong>审阅</strong>
-          <span class="muted" id="review-summary"></span>
-        </div>
-        <div class="review-head-right">
-          <button type="button" class="icon-btn" id="btn-refresh-diff" title="刷新改动">↻</button>
-          <button type="button" class="icon-btn" id="btn-close-review" title="关闭审阅">✕</button>
-        </div>
+      <div class="workbench-tabs" id="workbench-tabs">
+        <div class="tab-list" id="tab-list"></div>
+        <button type="button" class="icon-btn" id="btn-new-tab" title="新标签页">+</button>
+        <button type="button" class="icon-btn" id="btn-close-review" title="收起工作台">⟩</button>
       </div>
-      <div id="diff-empty" class="muted diff-empty">暂无改动</div>
-      <div id="diff-error" class="diff-error" hidden></div>
-      <ul id="diff-file-list" class="diff-file-list"></ul>
-      <div id="diff-view" class="diff-view" hidden>
-        <div class="row between diff-view-head">
-          <div>
-            <strong id="diff-view-path"></strong>
-            <span class="muted" id="diff-view-stats"></span>
+
+      <div class="workbench-page" id="page-launcher">
+        <div class="launcher">
+          <div class="launcher-search">
+            <span>🔍</span>
+            <input id="launcher-search" type="search" placeholder="搜索文件或输入路径" />
           </div>
-          <button type="button" class="btn ghost" id="btn-diff-close">关闭</button>
+          <div class="launcher-label">打开</div>
+          <div class="launcher-cards">
+            <button type="button" class="launcher-card" data-open="sidechat"><span class="card-ico">💬</span><span>侧边聊天</span></button>
+            <button type="button" class="launcher-card" data-open="terminal"><span class="card-ico">⌨</span><span>终端</span></button>
+            <button type="button" class="launcher-card" data-open="files"><span class="card-ico">📁</span><span>文件</span></button>
+            <button type="button" class="launcher-card" data-open="review"><span class="card-ico">▤</span><span>代码审查</span></button>
+          </div>
+          <div id="launcher-results" class="launcher-results"></div>
         </div>
-        <div id="diff-view-body" class="diff-view-body"></div>
       </div>
-      <details class="activity-fold">
-        <summary>工具与审批记录</summary>
-        <div id="review-log" class="review-log"></div>
-      </details>
+
+      <div class="workbench-page" id="page-review" hidden>
+        <div class="review-head">
+          <div class="review-head-left">
+            <strong>代码审查</strong>
+            <span class="muted" id="review-summary"></span>
+          </div>
+          <button type="button" class="icon-btn" id="btn-refresh-diff" title="刷新改动">↻</button>
+        </div>
+        <div id="diff-empty" class="muted diff-empty">暂无改动</div>
+        <div id="diff-error" class="diff-error" hidden></div>
+        <ul id="diff-file-list" class="diff-file-list"></ul>
+        <div id="diff-view" class="diff-view" hidden>
+          <div class="row between diff-view-head">
+            <div>
+              <strong id="diff-view-path"></strong>
+              <span class="muted" id="diff-view-stats"></span>
+            </div>
+            <button type="button" class="btn ghost" id="btn-diff-close">关闭</button>
+          </div>
+          <div id="diff-view-body" class="diff-view-body"></div>
+        </div>
+        <details class="activity-fold">
+          <summary>工具与审批记录</summary>
+          <div id="review-log" class="review-log"></div>
+        </details>
+      </div>
+
+      <div class="workbench-page" id="page-files" hidden>
+        <div class="files-toolbar">
+          <button type="button" class="btn ghost" id="btn-files-up">上级</button>
+          <span class="muted" id="files-path">/</span>
+        </div>
+        <ul id="files-list" class="files-list"></ul>
+        <div id="file-viewer" class="file-viewer" hidden>
+          <div class="file-viewer-head">
+            <strong id="file-viewer-name"></strong>
+            <button type="button" class="btn ghost" id="btn-file-close">关闭</button>
+          </div>
+          <pre id="file-viewer-body"></pre>
+        </div>
+      </div>
+
+      <div class="workbench-page" id="page-terminal" hidden>
+        <div id="terminal-log" class="terminal-log"></div>
+        <form id="terminal-form" class="terminal-form">
+          <span class="term-prompt">›</span>
+          <input id="terminal-input" type="text" autocomplete="off" placeholder="在工作区执行命令…" />
+        </form>
+      </div>
+
+      <div class="workbench-page" id="page-library" hidden>
+        <div class="section-label" style="padding:10px 12px">资料库（Markdown / 文档）</div>
+        <ul id="library-list" class="files-list"></ul>
+      </div>
+
+      <div class="workbench-page" id="page-sidechat" hidden>
+        <div class="sidechat-box">
+          <textarea id="sidechat-input" rows="4" placeholder="对照备忘 / 快速提问草稿…"></textarea>
+          <p class="muted">侧边聊天为本地便签，不会发送到模型。</p>
+        </div>
+      </div>
+
+      <div class="workbench-page" id="page-plugins" hidden>
+        <div class="plugins-panel" id="plugins-panel"></div>
+      </div>
     </aside>
   </div>
 

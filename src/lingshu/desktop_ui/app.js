@@ -1,4 +1,8 @@
 (() => {
+  const THEME_KEY = "lingshu.theme";
+  const SIDEBAR_KEY = "lingshu.sidebarCollapsed";
+  const REVIEW_KEY = "lingshu.reviewCollapsed";
+
   const state = {
     token: "",
     threadId: null,
@@ -15,16 +19,36 @@
     diffRefreshInflight: false,
     diffRefreshPending: false,
     threadsCache: [],
+    projectsCache: [],
+    searchQuery: "",
     composing: false,
     streamNode: null,
     streamText: "",
+    processGroup: null,
+    tabs: [],
+    activeTabId: null,
+    filesPath: "",
+    termHistory: [],
+    termHistIdx: -1,
+    builtinTools: [
+      "run_shell",
+      "git_status",
+      "git_diff",
+      "read_file",
+      "write_file",
+      "str_replace",
+      "glob",
+      "grep",
+    ],
   };
 
   const el = {
+    app: document.getElementById("app"),
     topMeta: document.getElementById("top-meta"),
     workdirInput: document.getElementById("workdir-input"),
     workdirLabel: document.getElementById("workdir-label"),
     threadList: document.getElementById("thread-list"),
+    projectList: document.getElementById("project-list"),
     threadTitle: document.getElementById("thread-title"),
     threadStatus: document.getElementById("thread-status"),
     mainBody: document.getElementById("main-body"),
@@ -37,6 +61,7 @@
     btnNew: document.getElementById("btn-new-thread"),
     btnWorkdir: document.getElementById("btn-workdir"),
     btnConnection: document.getElementById("btn-connection"),
+    btnFooterConnection: document.getElementById("btn-footer-connection"),
     btnInterrupt: document.getElementById("btn-interrupt"),
     btnRefreshDiff: document.getElementById("btn-refresh-diff"),
     diffFileList: document.getElementById("diff-file-list"),
@@ -62,8 +87,6 @@
     connHint: document.getElementById("conn-hint"),
     emptyState: document.getElementById("empty-state"),
     emptyTitle: document.getElementById("empty-title"),
-    projectName: document.getElementById("project-name"),
-    projectRow: document.getElementById("project-row"),
     workdirEditor: document.getElementById("workdir-editor"),
     btnShowWorkdir: document.getElementById("btn-show-workdir"),
     btnToggleSidebar: document.getElementById("btn-toggle-sidebar"),
@@ -74,6 +97,38 @@
     modelSelect: document.getElementById("model-select"),
     composerProject: document.getElementById("composer-project"),
     composerHint: document.getElementById("composer-hint"),
+    approveMode: document.getElementById("approve-mode"),
+    btnThemeToggle: document.getElementById("btn-theme-toggle"),
+    btnSearch: document.getElementById("btn-search"),
+    sidebarSearch: document.getElementById("sidebar-search"),
+    searchInput: document.getElementById("search-input"),
+    btnNotify: document.getElementById("btn-notify"),
+    btnAddProject: document.getElementById("btn-add-project"),
+    btnNavLibrary: document.getElementById("btn-nav-library"),
+    btnNavReview: document.getElementById("btn-nav-review"),
+    btnNavPlugins: document.getElementById("btn-nav-plugins"),
+    btnNavMore: document.getElementById("btn-nav-more"),
+    moreMenu: document.getElementById("more-menu"),
+    btnMenuTheme: document.getElementById("btn-menu-theme"),
+    btnMenuRefresh: document.getElementById("btn-menu-refresh"),
+    btnComposerPlus: document.getElementById("btn-composer-plus"),
+    tabList: document.getElementById("tab-list"),
+    btnNewTab: document.getElementById("btn-new-tab"),
+    launcherSearch: document.getElementById("launcher-search"),
+    launcherResults: document.getElementById("launcher-results"),
+    filesList: document.getElementById("files-list"),
+    filesPath: document.getElementById("files-path"),
+    btnFilesUp: document.getElementById("btn-files-up"),
+    fileViewer: document.getElementById("file-viewer"),
+    fileViewerName: document.getElementById("file-viewer-name"),
+    fileViewerBody: document.getElementById("file-viewer-body"),
+    btnFileClose: document.getElementById("btn-file-close"),
+    terminalLog: document.getElementById("terminal-log"),
+    terminalForm: document.getElementById("terminal-form"),
+    terminalInput: document.getElementById("terminal-input"),
+    libraryList: document.getElementById("library-list"),
+    pluginsPanel: document.getElementById("plugins-panel"),
+    sidechatInput: document.getElementById("sidechat-input"),
   };
 
   const KIND_LABEL = {
@@ -99,6 +154,7 @@
   };
 
   const MODEL_PRESETS = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4.1"];
+  const DOC_EXTS = [".md", ".markdown", ".txt", ".rst", ".adoc"];
 
   async function api(path, options = {}) {
     const headers = Object.assign(
@@ -119,7 +175,7 @@
       {
         idle: "空闲",
         running: "运行中",
-        waiting_approval: "待批准",
+        waiting_approval: "待审批",
         error: "错误",
       }[status] || status || ""
     );
@@ -140,8 +196,29 @@
     if (sec < 45) return "刚刚";
     if (sec < 3600) return `${Math.floor(sec / 60)} 分钟`;
     if (sec < 86400) return `${Math.floor(sec / 3600)} 小时`;
-    const days = Math.floor(sec / 86400);
-    return `${days} 天`;
+    return `${Math.floor(sec / 86400)} 天`;
+  }
+
+  function formatTimeLabel(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    const yest = new Date(now);
+    yest.setDate(now.getDate() - 1);
+    const isYest =
+      d.getFullYear() === yest.getFullYear() &&
+      d.getMonth() === yest.getMonth() &&
+      d.getDate() === yest.getDate();
+    if (sameDay) return `今天 ${hh}:${mm}`;
+    if (isYest) return `昨天 ${hh}:${mm}`;
+    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
   }
 
   function countDiffStats(diffText) {
@@ -162,6 +239,20 @@
       .replace(/"/g, "&quot;");
   }
 
+  function inlineMarkdown(html) {
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong class="md-strong">$1</strong>');
+    html = html.replace(/`([^`]+)`/g, '<code class="md-code">$1</code>');
+    html = html.replace(
+      /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+      '<a class="md-link" href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
+    html = html.replace(
+      /(^|[\s(])(https?:\/\/[^\s<]+)/g,
+      '$1<a class="md-link" href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
+    );
+    return html;
+  }
+
   function renderMarkdown(text) {
     const src = String(text || "");
     const blocks = [];
@@ -172,20 +263,27 @@
       return key;
     });
     let html = escapeHtml(replaced);
-    html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
     html = html
       .split(/\n\n+/)
       .map((para) => {
+        if (para.startsWith("@@BLOCK")) return para;
         const lines = para.split("\n");
         if (lines.every((l) => /^[-*]\s+/.test(l))) {
-          return `<ul>${lines.map((l) => `<li>${l.replace(/^[-*]\s+/, "")}</li>`).join("")}</ul>`;
+          return `<ul class="md-ul">${lines
+            .map((l) => `<li class="md-li">${inlineMarkdown(l.replace(/^[-*]\s+/, ""))}</li>`)
+            .join("")}</ul>`;
         }
-        return `<p>${lines.join("<br>")}</p>`;
+        if (lines.every((l) => /^\d+\.\s+/.test(l))) {
+          return `<ol class="md-ol">${lines
+            .map((l) => `<li class="md-li">${inlineMarkdown(l.replace(/^\d+\.\s+/, ""))}</li>`)
+            .join("")}</ol>`;
+        }
+        return `<p class="md-p">${inlineMarkdown(lines.join("<br>"))}</p>`;
       })
       .join("");
     for (const b of blocks) {
-      const head = `<div class="code-head"><span>${escapeHtml(b.lang || "code")}</span><button type="button" class="code-copy" data-copy="1">复制</button></div>`;
-      const block = `<pre class="code-block">${head}<code>${escapeHtml(b.code)}</code></pre>`;
+      const head = `<div class="md-pre-lang"><span>${escapeHtml(b.lang || "code")}</span><button type="button" class="md-copy" data-copy="1">复制</button></div>`;
+      const block = `<div class="md-pre-wrap">${head}<pre class="md-pre"><code>${escapeHtml(b.code)}</code></pre></div>`;
       html = html.split(b.key).join(block);
     }
     return html;
@@ -197,18 +295,11 @@
     if (payload.message != null) return String(payload.message);
     if (payload.reason != null) return String(payload.reason);
     if (payload.name != null) {
-      const body = payload.preview || payload.output || "";
-      return `${payload.name}: ${body}`;
+      const body = payload.preview || payload.output || payload.command || "";
+      return `${payload.name}${body ? `: ${body}` : ""}`;
     }
     if (payload.allowed != null) return payload.allowed ? "已批准" : "已拒绝";
     return JSON.stringify(payload, null, 2);
-  }
-
-  function toolFoldLabel(kind, payload) {
-    const name = (payload && payload.name) || "命令";
-    if (kind === "tool") return `运行 ${name}`;
-    if (kind === "tool_result") return `已运行 ${name}`;
-    return KIND_LABEL[kind] || kind;
   }
 
   function scrollChatToBottom() {
@@ -220,57 +311,135 @@
     wrap.addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-copy]");
       if (!btn) return;
-      const code = btn.parentElement && btn.parentElement.nextElementSibling;
+      const pre = btn.closest(".md-pre-wrap");
+      const code = pre ? pre.querySelector("code") : null;
       const value = code ? code.textContent : fallbackText;
       if (navigator.clipboard && value) {
         navigator.clipboard.writeText(value).catch(() => {});
       }
+      btn.textContent = "已复制";
+      setTimeout(() => {
+        btn.textContent = "复制";
+      }, 1200);
     });
   }
 
   function setMarkdownBody(node, text) {
     let wrap = node.querySelector(".md-body");
     if (!wrap) {
-      const old = node.querySelector("pre");
-      if (old) old.remove();
       wrap = document.createElement("div");
       wrap.className = "md-body";
-      node.appendChild(wrap);
+      const bubble = node.querySelector(".bubble") || node;
+      bubble.appendChild(wrap);
       bindMarkdownCopy(wrap, text);
     }
     wrap.innerHTML = renderMarkdown(text);
   }
 
-  function appendEvent(target, event) {
-    const node = document.createElement("div");
-    const kindName = event.kind || "";
-    node.className = `event ${kindName}`;
-    const kind = document.createElement("div");
-    kind.className = "kind";
-    if (kindName === "tool" || kindName === "tool_result") {
-      kind.textContent = toolFoldLabel(kindName, event.payload);
-      node.classList.add("collapsed");
-      kind.style.cursor = "pointer";
-      kind.addEventListener("click", () => node.classList.toggle("collapsed"));
-    } else {
-      kind.textContent = KIND_LABEL[kindName] || kindName;
-    }
-    const body = document.createElement("pre");
-    const text = payloadText(event.payload);
-    if (kindName === "assistant" || kindName === "delta") {
-      const wrap = document.createElement("div");
-      wrap.className = "md-body";
-      wrap.innerHTML = renderMarkdown(text);
-      bindMarkdownCopy(wrap, text);
-      node.appendChild(kind);
-      node.appendChild(wrap);
-    } else {
-      body.textContent = text;
-      node.appendChild(kind);
-      node.appendChild(body);
-    }
-    target.appendChild(node);
-    if (target === el.chatLog) scrollChatToBottom();
+  function closeProcessGroup() {
+    state.processGroup = null;
+  }
+
+  function ensureProcessGroup() {
+    if (state.processGroup) return state.processGroup;
+    const wrap = document.createElement("div");
+    wrap.className = "msg process";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "process-fold";
+    btn.textContent = "已执行 0 步 ›";
+    const body = document.createElement("div");
+    body.className = "process-body";
+    body.hidden = true;
+    btn.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      const n = Number(btn.dataset.steps || 0);
+      btn.textContent = body.hidden ? `已执行 ${n} 步 ›` : `已执行 ${n} 步 ⌄`;
+    });
+    wrap.appendChild(btn);
+    wrap.appendChild(body);
+    el.chatLog.appendChild(wrap);
+    state.processGroup = { wrap, btn, body, steps: 0, started: Date.now() };
+    return state.processGroup;
+  }
+
+  function appendProcessStep(kind, payload) {
+    const g = ensureProcessGroup();
+    g.steps += 1;
+    g.btn.dataset.steps = String(g.steps);
+    const elapsed = Math.max(1, Math.round((Date.now() - g.started) / 1000));
+    const collapsed = g.body.hidden;
+    g.btn.textContent = collapsed
+      ? `用时 ${elapsed}s ›`
+      : `用时 ${elapsed}s · ${g.steps} 步 ⌄`;
+    const step = document.createElement("div");
+    step.className = "process-step";
+    const label = kind === "tool" ? "调用" : kind === "tool_result" ? "结果" : kind;
+    const name = (payload && payload.name) || "";
+    step.textContent = `${label}${name ? ` · ${name}` : ""}\n${payloadText(payload)}`;
+    g.body.appendChild(step);
+    scrollChatToBottom();
+  }
+
+  function appendUserMessage(text) {
+    closeProcessGroup();
+    const wrap = document.createElement("div");
+    wrap.className = "msg user";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = text;
+    wrap.appendChild(bubble);
+    el.chatLog.appendChild(wrap);
+    scrollChatToBottom();
+  }
+
+  function appendAssistantMessage(text, { streaming = false } = {}) {
+    closeProcessGroup();
+    const wrap = document.createElement("div");
+    wrap.className = `msg assistant${streaming ? " streaming" : ""}`;
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    wrap.appendChild(bubble);
+    const actions = document.createElement("div");
+    actions.className = "msg-actions";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "icon-btn";
+    copyBtn.title = "复制全文";
+    copyBtn.textContent = "⧉";
+    copyBtn.addEventListener("click", () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+    });
+    actions.appendChild(copyBtn);
+    wrap.appendChild(actions);
+    el.chatLog.appendChild(wrap);
+    setMarkdownBody(wrap, text);
+    scrollChatToBottom();
+    return wrap;
+  }
+
+  function appendSystemMessage(text) {
+    closeProcessGroup();
+    const wrap = document.createElement("div");
+    wrap.className = "msg system";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = text;
+    wrap.appendChild(bubble);
+    el.chatLog.appendChild(wrap);
+    scrollChatToBottom();
+  }
+
+  function maybeTimeSep(iso) {
+    if (!iso) return;
+    const label = formatTimeLabel(iso);
+    if (!label) return;
+    const last = el.chatLog.querySelector(".time-sep:last-of-type");
+    if (last && last.textContent === label) return;
+    const sep = document.createElement("div");
+    sep.className = "time-sep";
+    sep.textContent = label;
+    el.chatLog.appendChild(sep);
   }
 
   function isSuccessfulDone(payload) {
@@ -282,28 +451,36 @@
 
   function appendChatEvent(event) {
     const kindName = event.kind || "";
-    // 成功完成只更新状态栏，不在对话流里刷 {"ok": true}
     if (kindName === "done" && isSuccessfulDone(event.payload)) {
+      closeProcessGroup();
       return;
     }
-    // 流式 delta 合并到同一气泡；最终 assistant 只刷新该气泡，避免双份回复
+    if (kindName === "user") {
+      maybeTimeSep(event.created_at);
+      appendUserMessage(payloadText(event.payload));
+      return;
+    }
+    if (kindName === "tool" || kindName === "tool_result") {
+      appendProcessStep(kindName, event.payload);
+      return;
+    }
     if (kindName === "delta") {
       const piece =
         event.payload && event.payload.text != null
           ? String(event.payload.text)
           : payloadText(event.payload);
       if (!state.streamNode) {
-        state.streamNode = document.createElement("div");
-        state.streamNode.className = "event assistant streaming";
-        const kind = document.createElement("div");
-        kind.className = "kind";
-        kind.textContent = KIND_LABEL.assistant;
-        state.streamNode.appendChild(kind);
-        el.chatLog.appendChild(state.streamNode);
+        state.streamNode = appendAssistantMessage("", { streaming: true });
         state.streamText = "";
       }
       state.streamText += piece;
       setMarkdownBody(state.streamNode, state.streamText);
+      const copyBtn = state.streamNode.querySelector(".msg-actions .icon-btn");
+      if (copyBtn) {
+        copyBtn.onclick = () => {
+          if (navigator.clipboard) navigator.clipboard.writeText(state.streamText).catch(() => {});
+        };
+      }
       scrollChatToBottom();
       return;
     }
@@ -312,15 +489,47 @@
       if (state.streamNode) {
         setMarkdownBody(state.streamNode, text);
         state.streamNode.classList.remove("streaming");
+        const copyBtn = state.streamNode.querySelector(".msg-actions .icon-btn");
+        if (copyBtn) {
+          copyBtn.onclick = () => {
+            if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+          };
+        }
         state.streamNode = null;
         state.streamText = "";
         scrollChatToBottom();
         return;
       }
-      appendEvent(el.chatLog, event);
+      maybeTimeSep(event.created_at);
+      appendAssistantMessage(text);
       return;
     }
-    appendEvent(el.chatLog, event);
+    if (kindName === "error" || kindName === "interrupted" || kindName === "notice") {
+      appendSystemMessage(payloadText(event.payload) || KIND_LABEL[kindName] || kindName);
+      return;
+    }
+    if (kindName === "approval" || kindName === "approval_resolved") {
+      appendSystemMessage(payloadText(event.payload) || KIND_LABEL[kindName]);
+      return;
+    }
+    if (kindName === "done") {
+      appendSystemMessage(payloadText(event.payload));
+    }
+  }
+
+  function appendReviewEvent(event) {
+    if (!el.reviewLog) return;
+    const kindName = event.kind || "";
+    const node = document.createElement("div");
+    node.className = "review-item";
+    const kind = document.createElement("div");
+    kind.className = "kind";
+    kind.textContent = KIND_LABEL[kindName] || kindName;
+    const body = document.createElement("div");
+    body.textContent = payloadText(event.payload);
+    node.appendChild(kind);
+    node.appendChild(body);
+    el.reviewLog.appendChild(node);
   }
 
   function updateEmptyState() {
@@ -334,57 +543,122 @@
     if (el.emptyTitle) {
       el.emptyTitle.textContent = hasThread
         ? `要在 ${name} 中构建什么？`
-        : "我们该做什么？";
+        : "和 灵枢 一起工作";
+    }
+  }
+
+  function matchesSearch(text) {
+    const q = state.searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return String(text || "").toLowerCase().includes(q);
+  }
+
+  function renderProjects(projects) {
+    state.projectsCache = projects || [];
+    if (!el.projectList) return;
+    el.projectList.innerHTML = "";
+    const list = (projects || []).filter((p) => matchesSearch(p.name) || matchesSearch(p.path));
+    if (!list.length) {
+      const li = document.createElement("li");
+      li.innerHTML = '<button type="button" class="project-item muted"><span class="project-name">暂无项目</span></button>';
+      el.projectList.appendChild(li);
+      return;
+    }
+    for (const p of list) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "project-item" + (p.current ? " active" : "");
+      btn.title = p.path;
+      const ico = document.createElement("span");
+      ico.textContent = "📁";
+      const name = document.createElement("span");
+      name.className = "project-name";
+      name.textContent = p.name || projectNameFromPath(p.path);
+      btn.appendChild(ico);
+      btn.appendChild(name);
+      if (p.current && state.threadsCache.some((t) => t.status === "waiting_approval")) {
+        const pill = document.createElement("span");
+        pill.className = "pill-pending";
+        pill.textContent = "待审批";
+        btn.appendChild(pill);
+      }
+      btn.addEventListener("click", () => switchProject(p.path));
+      li.appendChild(btn);
+      el.projectList.appendChild(li);
     }
   }
 
   function renderThreads(threads) {
     state.threadsCache = threads || [];
     el.threadList.innerHTML = "";
-    if (!threads.length) {
-      const empty = document.createElement("li");
-      empty.innerHTML = '<div class="title">暂无会话</div><div class="meta">点击「新建会话」开始</div>';
-      el.threadList.appendChild(empty);
+    const list = (threads || []).filter((t) => matchesSearch(t.title));
+    if (!list.length) {
+      const li = document.createElement("li");
+      li.innerHTML = '<button type="button" class="thread-item muted"><span class="thread-title">暂无会话</span></button>';
+      el.threadList.appendChild(li);
       return;
     }
-    for (const t of threads) {
+    for (const t of list) {
       const li = document.createElement("li");
-      if (t.id === state.threadId) li.classList.add("active");
-      const dot = document.createElement("span");
-      dot.className = `status-dot ${t.status || ""}`;
-      const title = document.createElement("div");
-      title.className = "title";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "thread-item" + (t.id === state.threadId ? " active" : "");
+      const title = document.createElement("span");
+      title.className = "thread-title";
       title.textContent = t.title || "会话";
-      const meta = document.createElement("div");
-      meta.className = "meta";
-      meta.textContent = relativeTime(t.created_at) || statusLabel(t.status);
-      li.appendChild(dot);
-      li.appendChild(title);
-      li.appendChild(meta);
-      li.addEventListener("click", () => selectThread(t.id));
+      btn.appendChild(title);
+      if (t.status === "waiting_approval") {
+        const pill = document.createElement("span");
+        pill.className = "pill-pending";
+        pill.textContent = "待审批";
+        btn.appendChild(pill);
+      }
+      btn.addEventListener("click", () => selectThread(t.id));
+      li.appendChild(btn);
       el.threadList.appendChild(li);
     }
+    renderProjects(state.projectsCache);
   }
 
   function setComposerEnabled(on) {
     el.chatInput.disabled = !on;
-    el.btnSend.disabled = !on;
+    updateSendButton();
     if (el.modelSelect) el.modelSelect.disabled = !on || state.threadStatus === "running";
+  }
+
+  function updateSendButton() {
+    const running = state.threadStatus === "running";
+    const hasText = Boolean(el.chatInput.value.trim());
+    if (running) {
+      el.btnSend.disabled = false;
+      el.btnSend.classList.add("stop");
+      el.btnSend.textContent = "■";
+      el.btnSend.title = "停止";
+      el.btnSend.type = "button";
+    } else {
+      el.btnSend.classList.remove("stop");
+      el.btnSend.textContent = "↑";
+      el.btnSend.title = "发送";
+      el.btnSend.type = "submit";
+      el.btnSend.disabled = el.chatInput.disabled || !hasText;
+    }
   }
 
   function setThreadStatus(status) {
     state.threadStatus = status || "";
     el.threadStatus.textContent = statusLabel(status);
     el.threadStatus.className = `badge ${status || ""}`;
+    if (status === "running") el.threadStatus.classList.add("running");
+    if (status === "waiting_approval") el.threadStatus.classList.add("waiting");
     const busy = status === "running" || status === "waiting_approval";
     if (el.btnInterrupt) {
       el.btnInterrupt.hidden = !(state.threadId && busy);
     }
-    const canType = true;
-    setComposerEnabled(canType);
+    setComposerEnabled(true);
     if (el.composerHint) {
       if (status === "running") {
-        el.composerHint.textContent = "任务进行中，可先中断后再发送";
+        el.composerHint.textContent = "任务进行中，可中断或点 ■ 停止";
       } else if (status === "waiting_approval") {
         el.composerHint.textContent = "等待批准危险命令";
       } else {
@@ -394,6 +668,7 @@
     if (el.modelSelect) {
       el.modelSelect.disabled = status === "running";
     }
+    updateSendButton();
   }
 
   function updateApprovalBanner() {
@@ -411,10 +686,7 @@
       el.truncateBanner.hidden = false;
       el.truncateBanner.textContent = `较早的事件已截断（截断点 id=${beforeId}），界面只显示较新记录。`;
     }
-    appendEvent(el.chatLog, {
-      kind: "notice",
-      payload: { message: `较早的事件已截断（截断点 id=${beforeId}）` },
-    });
+    appendSystemMessage(`较早的事件已截断（截断点 id=${beforeId}）`);
     updateEmptyState();
   }
 
@@ -424,9 +696,9 @@
     for (const line of lines) {
       const span = document.createElement("div");
       span.className = "diff-line";
-      if (line.startsWith("+") && !line.startsWith("+++")) span.classList.add("diff-line-add");
-      else if (line.startsWith("-") && !line.startsWith("---")) span.classList.add("diff-line-del");
-      else if (line.startsWith("@@")) span.classList.add("diff-line-hunk");
+      if (line.startsWith("+") && !line.startsWith("+++")) span.classList.add("add");
+      else if (line.startsWith("-") && !line.startsWith("---")) span.classList.add("del");
+      else if (line.startsWith("@@")) span.classList.add("hunk");
       span.textContent = line || " ";
       el.diffViewBody.appendChild(span);
     }
@@ -464,9 +736,6 @@
         ? `${files.length} 个文件  +${plus} −${minus}`
         : "";
     }
-    if (el.btnToggleReview) {
-      el.btnToggleReview.textContent = files.length ? `审阅 · ${files.length}` : "审阅";
-    }
   }
 
   function renderDiffList(payload) {
@@ -491,20 +760,24 @@
       const li = document.createElement("li");
       li.dataset.path = file.path;
       if (file.path === state.selectedDiffPath) li.classList.add("active");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "diff-file";
       const path = document.createElement("span");
       path.className = "path";
       path.textContent = file.path;
       const tag = document.createElement("span");
-      tag.className = `tag ${file.status || ""}`;
+      tag.className = "muted";
       tag.textContent = STATUS_LABEL[file.status] || file.status || "改动";
       const stat = document.createElement("span");
-      stat.className = "stat";
+      stat.className = "stats";
       const s = countDiffStats(file.diff || "");
-      stat.innerHTML = `<span class="plus">+${s.plus}</span> <span class="minus">−${s.minus}</span>`;
-      li.appendChild(path);
-      li.appendChild(tag);
-      li.appendChild(stat);
-      li.addEventListener("click", () => showDiffFile(file.path));
+      stat.textContent = `+${s.plus} −${s.minus}`;
+      btn.appendChild(path);
+      btn.appendChild(tag);
+      btn.appendChild(stat);
+      btn.addEventListener("click", () => showDiffFile(file.path));
+      li.appendChild(btn);
       el.diffFileList.appendChild(li);
     }
     if (state.selectedDiffPath && files.some((f) => f.path === state.selectedDiffPath)) {
@@ -562,18 +835,335 @@
     el.modelSelect.value = cur || options[0];
   }
 
+  /* ---------- theme / layout ---------- */
+
+  function applyTheme(theme) {
+    const t = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", t);
+    try {
+      localStorage.setItem(THEME_KEY, t);
+    } catch (_) {}
+    if (el.btnThemeToggle) {
+      el.btnThemeToggle.textContent = t === "dark" ? "☀" : "◐";
+      el.btnThemeToggle.title = t === "dark" ? "切换浅色" : "切换深色";
+    }
+  }
+
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute("data-theme") || "light";
+    applyTheme(cur === "dark" ? "light" : "dark");
+  }
+
+  function setSidebarCollapsed(collapsed) {
+    if (!el.app) return;
+    el.app.classList.toggle("sidebar-collapsed", Boolean(collapsed));
+    try {
+      localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
+    } catch (_) {}
+  }
+
+  function setReviewCollapsed(collapsed) {
+    if (!el.app) return;
+    el.app.classList.toggle("review-collapsed", Boolean(collapsed));
+    el.app.classList.toggle("review-open", !collapsed);
+    try {
+      localStorage.setItem(REVIEW_KEY, collapsed ? "1" : "0");
+    } catch (_) {}
+  }
+
+  /* ---------- workbench tabs ---------- */
+
+  function pageEl(kind) {
+    return document.getElementById(`page-${kind}`);
+  }
+
+  function renderTabs() {
+    if (!el.tabList) return;
+    el.tabList.innerHTML = "";
+    for (const tab of state.tabs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "wb-tab" + (tab.id === state.activeTabId ? " active" : "");
+      const label = document.createElement("span");
+      label.className = "tab-label";
+      label.textContent = tab.title;
+      const close = document.createElement("span");
+      close.className = "tab-close";
+      close.textContent = "×";
+      close.title = "关闭";
+      close.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeTab(tab.id);
+      });
+      btn.appendChild(label);
+      btn.appendChild(close);
+      btn.addEventListener("click", () => activateTab(tab.id));
+      el.tabList.appendChild(btn);
+    }
+  }
+
+  function hideAllPages() {
+    for (const id of ["launcher", "review", "files", "terminal", "library", "sidechat", "plugins"]) {
+      const p = pageEl(id);
+      if (p) p.hidden = true;
+    }
+  }
+
+  function activateTab(id) {
+    const tab = state.tabs.find((t) => t.id === id);
+    if (!tab) return;
+    state.activeTabId = id;
+    hideAllPages();
+    const page = pageEl(tab.kind);
+    if (page) page.hidden = false;
+    renderTabs();
+    if (tab.kind === "review") refreshDiff().catch(() => {});
+    if (tab.kind === "files") loadFiles(state.filesPath).catch(() => {});
+    if (tab.kind === "library") loadLibrary().catch(() => {});
+    if (tab.kind === "plugins") renderPlugins();
+    if (tab.kind === "file" && tab.path) {
+      const filesPage = pageEl("files");
+      if (filesPage) filesPage.hidden = false;
+      openFileInViewer(tab.path).catch(() => {});
+    }
+  }
+
+  function openTab(kind, title, extra = {}) {
+    setReviewCollapsed(false);
+    if (kind !== "launcher" && kind !== "file") {
+      const existing = state.tabs.find((t) => t.kind === kind && !t.path);
+      if (existing) {
+        activateTab(existing.id);
+        return existing;
+      }
+    }
+    if (kind === "file" && extra.path) {
+      const existing = state.tabs.find((t) => t.kind === "file" && t.path === extra.path);
+      if (existing) {
+        activateTab(existing.id);
+        return existing;
+      }
+    }
+    const id = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const tab = { id, kind, title: title || kind, ...extra };
+    state.tabs.push(tab);
+    activateTab(id);
+    return tab;
+  }
+
+  function closeTab(id) {
+    const idx = state.tabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    state.tabs.splice(idx, 1);
+    if (!state.tabs.length) {
+      state.activeTabId = null;
+      hideAllPages();
+      const launcher = pageEl("launcher");
+      if (launcher) launcher.hidden = false;
+      renderTabs();
+      return;
+    }
+    const next = state.tabs[Math.max(0, idx - 1)];
+    activateTab(next.id);
+  }
+
+  function showLauncher() {
+    setReviewCollapsed(false);
+    state.activeTabId = null;
+    hideAllPages();
+    const launcher = pageEl("launcher");
+    if (launcher) launcher.hidden = false;
+    renderTabs();
+    if (el.launcherSearch) el.launcherSearch.focus();
+  }
+
+  /* ---------- files / library / terminal ---------- */
+
+  async function loadFiles(rel = "") {
+    state.filesPath = rel || "";
+    if (el.filesPath) el.filesPath.textContent = "/" + (state.filesPath || "");
+    if (el.fileViewer) el.fileViewer.hidden = true;
+    const data = await api(`/v1/workspace/files?path=${encodeURIComponent(state.filesPath)}`);
+    if (!el.filesList) return;
+    el.filesList.innerHTML = "";
+    for (const entry of data.entries || []) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "file-item";
+      const ico = document.createElement("span");
+      ico.textContent = entry.type === "dir" ? "📁" : "📄";
+      const name = document.createElement("span");
+      name.className = "file-name";
+      name.textContent = entry.name;
+      btn.appendChild(ico);
+      btn.appendChild(name);
+      btn.addEventListener("click", () => {
+        if (entry.type === "dir") {
+          loadFiles(entry.path).catch((err) => alert(err.message));
+        } else {
+          openFileTab(entry.path).catch((err) => alert(err.message));
+        }
+      });
+      li.appendChild(btn);
+      el.filesList.appendChild(li);
+    }
+  }
+
+  async function openFileInViewer(relPath) {
+    const data = await api(`/v1/workspace/file?path=${encodeURIComponent(relPath)}`);
+    if (el.fileViewer) el.fileViewer.hidden = false;
+    if (el.fileViewerName) el.fileViewerName.textContent = data.path || relPath;
+    if (el.fileViewerBody) el.fileViewerBody.textContent = data.content || "";
+    return data;
+  }
+
+  async function openFileTab(relPath) {
+    const data = await api(`/v1/workspace/file?path=${encodeURIComponent(relPath)}`);
+    setReviewCollapsed(false);
+    const existing = state.tabs.find((t) => t.kind === "file" && t.path === relPath);
+    if (existing) {
+      state.activeTabId = existing.id;
+    } else {
+      const id = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      state.tabs.push({ id, kind: "file", title: data.name || relPath, path: relPath });
+      state.activeTabId = id;
+    }
+    hideAllPages();
+    const filesPage = pageEl("files");
+    if (filesPage) filesPage.hidden = false;
+    if (el.fileViewer) el.fileViewer.hidden = false;
+    if (el.fileViewerName) el.fileViewerName.textContent = data.path || relPath;
+    if (el.fileViewerBody) el.fileViewerBody.textContent = data.content || "";
+    renderTabs();
+  }
+
+  async function loadLibrary() {
+    const data = await api("/v1/workspace/files?q=.");
+    if (!el.libraryList) return;
+    el.libraryList.innerHTML = "";
+    const docs = (data.entries || []).filter((e) => {
+      const lower = String(e.name || "").toLowerCase();
+      return DOC_EXTS.some((ext) => lower.endsWith(ext));
+    });
+    if (!docs.length) {
+      const li = document.createElement("li");
+      li.innerHTML = '<div class="muted" style="padding:10px">未找到 Markdown / 文档文件</div>';
+      el.libraryList.appendChild(li);
+      return;
+    }
+    for (const entry of docs) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "file-item";
+      btn.innerHTML = `<span>📄</span><span class="file-name">${escapeHtml(entry.path)}</span>`;
+      btn.addEventListener("click", () => {
+        openFileTab(entry.path).catch((err) => alert(err.message));
+      });
+      li.appendChild(btn);
+      el.libraryList.appendChild(li);
+    }
+  }
+
+  function renderPlugins() {
+    if (!el.pluginsPanel) return;
+    const devices = (state.status && state.status.device_count) || 0;
+    el.pluginsPanel.innerHTML = `
+      <div class="plugin-card">
+        <h3>手机遥控</h3>
+        <p>当前已连接 ${devices} 台设备。可在左下角扫码配对。</p>
+      </div>
+      <div class="plugin-card">
+        <h3>内置工具</h3>
+        <p>灵枢已启用的工作区能力：</p>
+        <div>${state.builtinTools.map((t) => `<span class="tool-chip">${escapeHtml(t)}</span>`).join("")}</div>
+      </div>
+      <div class="plugin-card">
+        <h3>工作区终端</h3>
+        <p>在右侧「终端」标签页执行命令；Windows 下无黑窗。</p>
+      </div>`;
+  }
+
+  function termAppend(text, cls) {
+    if (!el.terminalLog) return;
+    const line = document.createElement("div");
+    if (cls) line.className = cls;
+    line.textContent = text;
+    el.terminalLog.appendChild(line);
+    el.terminalLog.scrollTop = el.terminalLog.scrollHeight;
+  }
+
+  async function runTerminalCommand(cmd) {
+    const command = String(cmd || "").trim();
+    if (!command) return;
+    if (command === "clear" || command === "cls") {
+      el.terminalLog.innerHTML = "";
+      return;
+    }
+    state.termHistory.push(command);
+    state.termHistIdx = state.termHistory.length;
+    termAppend(`› ${command}`);
+    try {
+      const data = await api("/v1/workspace/terminal", {
+        method: "POST",
+        body: JSON.stringify({ command }),
+      });
+      if (data.stdout) termAppend(data.stdout.replace(/\n$/, ""));
+      if (data.stderr) termAppend(data.stderr.replace(/\n$/, ""), "muted");
+      termAppend(`exit ${data.exit_code}`, "muted");
+    } catch (err) {
+      termAppend(String(err.message || err), "muted");
+    }
+  }
+
+  async function searchLauncher(q) {
+    if (!el.launcherResults) return;
+    const query = String(q || "").trim();
+    if (!query) {
+      el.launcherResults.innerHTML = "";
+      return;
+    }
+    try {
+      const data = await api(`/v1/workspace/files?q=${encodeURIComponent(query)}`);
+      el.launcherResults.innerHTML = "";
+      for (const entry of (data.entries || []).slice(0, 40)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "launcher-hit";
+        btn.textContent = entry.path;
+        btn.addEventListener("click", () => {
+          openFileTab(entry.path).catch((err) => alert(err.message));
+        });
+        el.launcherResults.appendChild(btn);
+      }
+      if (!(data.entries || []).length) {
+        el.launcherResults.innerHTML = '<div class="muted">无匹配文件</div>';
+      }
+    } catch (err) {
+      el.launcherResults.innerHTML = `<div class="muted">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  /* ---------- bootstrap / data ---------- */
+
   async function bootstrap() {
     const boot = await api("/v1/desktop/bootstrap");
     state.token = boot.token;
     await refreshStatus();
+    await refreshProjects();
     await refreshThreads();
     await refreshConnection();
     await refreshDiff();
     updateEmptyState();
     setComposerEnabled(true);
+    if (!state.tabs.length) {
+      openTab("review", "代码审查");
+    }
     if (!state.listTimer) {
       state.listTimer = setInterval(() => {
         refreshThreads().catch(() => {});
+        refreshConnectionMeta().catch(() => {});
       }, 3000);
     }
   }
@@ -581,22 +1171,33 @@
   async function refreshStatus() {
     state.status = await api("/v1/status");
     const s = state.status;
-    const mockTag = s.mock ? "（mock）" : "";
-    // 用 NBSP 绑住「N 台」，避免窄侧栏把「台」挤成孤字换行
-    el.topMeta.textContent = `模型 ${s.model}${mockTag} · 密钥 ${
-      s.has_api_key ? "已配置" : "未配置"
-    } · 手机 ${s.device_count}\u00a0台`;
+    const name = projectNameFromPath(s.workdir);
     el.workdirInput.value = s.workdir || "";
     el.workdirLabel.textContent = `工作目录 · ${s.workdir || ""}`;
-    const name = projectNameFromPath(s.workdir);
-    if (el.projectName) el.projectName.textContent = name;
-    if (el.projectRow) el.projectRow.title = s.workdir || "";
     if (el.composerProject) {
       el.composerProject.textContent = `📁 ${name}`;
       el.composerProject.title = s.workdir || "";
     }
     fillModelSelect(s.model);
+    if (el.approveMode) {
+      el.approveMode.value = s.auto_approve ? "auto" : "ask";
+    }
+    refreshConnectionMeta();
     updateEmptyState();
+  }
+
+  function refreshConnectionMeta() {
+    const s = state.status || {};
+    const n = s.device_count || 0;
+    if (el.topMeta) {
+      el.topMeta.textContent = n ? `${n}\u00a0台` : "未连接";
+      el.topMeta.title = `手机 ${n} 台 · 模型 ${s.model || ""}${s.mock ? "（mock）" : ""}`;
+    }
+  }
+
+  async function refreshProjects() {
+    const data = await api("/v1/projects");
+    renderProjects(data.projects || []);
   }
 
   async function refreshThreads() {
@@ -628,6 +1229,47 @@
     } else {
       el.qrcode.textContent = c.invite;
     }
+    if (state.status) {
+      state.status.device_count = c.device_count != null ? c.device_count : state.status.device_count;
+    }
+    refreshConnectionMeta();
+  }
+
+  async function switchProject(path) {
+    try {
+      await api("/v1/projects", {
+        method: "POST",
+        body: JSON.stringify({ path }),
+      });
+      await refreshStatus();
+      await refreshProjects();
+      await refreshDiff();
+      state.filesPath = "";
+      if (state.tabs.some((t) => t.kind === "files")) {
+        loadFiles("").catch(() => {});
+      }
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  function clearChatView() {
+    state.threadId = null;
+    state.lastEventId = 0;
+    state.polling = false;
+    state.pendingApprovalId = null;
+    state.pendingApprovalReason = "";
+    state.streamNode = null;
+    state.streamText = "";
+    closeProcessGroup();
+    updateApprovalBanner();
+    el.chatLog.innerHTML = "";
+    if (el.reviewLog) el.reviewLog.innerHTML = "";
+    if (el.truncateBanner) el.truncateBanner.hidden = true;
+    el.threadTitle.textContent = "新聊天";
+    setThreadStatus("");
+    updateEmptyState();
+    renderThreads(state.threadsCache);
   }
 
   async function selectThread(id) {
@@ -638,9 +1280,10 @@
     state.pendingApprovalReason = "";
     updateApprovalBanner();
     el.chatLog.innerHTML = "";
-    el.reviewLog.innerHTML = "";
+    if (el.reviewLog) el.reviewLog.innerHTML = "";
     state.streamNode = null;
     state.streamText = "";
+    closeProcessGroup();
     if (el.truncateBanner) el.truncateBanner.hidden = true;
     await refreshThreads();
     const detail = await api(`/v1/threads/${id}`);
@@ -664,7 +1307,7 @@
   function handleEvent(event, { initial = false } = {}) {
     const kind = event.kind;
     if (kind === "tool" || kind === "tool_result" || kind === "approval" || kind === "approval_resolved") {
-      appendEvent(el.reviewLog, event);
+      appendReviewEvent(event);
     }
     if (kind === "delta") {
       if (!initial) appendChatEvent(event);
@@ -732,7 +1375,8 @@
   function autosizeInput() {
     const ta = el.chatInput;
     ta.style.height = "auto";
-    ta.style.height = `${Math.min(180, Math.max(24, ta.scrollHeight))}px`;
+    ta.style.height = `${Math.min(180, Math.max(28, ta.scrollHeight))}px`;
+    updateSendButton();
   }
 
   async function ensureThread() {
@@ -763,22 +1407,31 @@
     startPolling();
   }
 
-  el.btnNew.addEventListener("click", async () => {
-    try {
-      const thread = await api("/v1/threads", {
-        method: "POST",
-        body: JSON.stringify({ title: "新会话" }),
-      });
-      await refreshThreads();
-      await selectThread(thread.id);
-      el.chatInput.focus();
-    } catch (err) {
-      alert(err.message);
-    }
+  async function interruptThread() {
+    if (!state.threadId) return;
+    await api(`/v1/threads/${state.threadId}/interrupt`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    setThreadStatus("running");
+    startPolling();
+  }
+
+  async function openConnectionDialog() {
+    await refreshConnection();
+    el.connectionDialog.showModal();
+  }
+
+  /* ---------- events ---------- */
+
+  el.btnNew.addEventListener("click", () => {
+    clearChatView();
+    el.chatInput.focus();
   });
 
   el.chatForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (state.threadStatus === "running") return;
     const text = el.chatInput.value.trim();
     if (!text) return;
     try {
@@ -788,11 +1441,23 @@
     }
   });
 
+  el.btnSend.addEventListener("click", async (ev) => {
+    if (state.threadStatus === "running") {
+      ev.preventDefault();
+      try {
+        await interruptThread();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+  });
+
   el.chatInput.addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter") return;
     if (ev.shiftKey) return;
     if (ev.isComposing || state.composing) return;
     ev.preventDefault();
+    if (state.threadStatus === "running") return;
     el.chatForm.requestSubmit();
   });
   el.chatInput.addEventListener("compositionstart", () => {
@@ -806,12 +1471,7 @@
   el.btnInterrupt.addEventListener("click", async () => {
     if (!state.threadId) return;
     try {
-      await api(`/v1/threads/${state.threadId}/interrupt`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      setThreadStatus("running"); // 等待 interrupted 事件后刷新为空闲
-      startPolling();
+      await interruptThread();
     } catch (err) {
       alert(err.message);
     }
@@ -834,6 +1494,7 @@
       if (!el.workdirEditor) return;
       el.workdirEditor.hidden = !el.workdirEditor.hidden;
       if (!el.workdirEditor.hidden) el.workdirInput.focus();
+      if (el.moreMenu) el.moreMenu.hidden = true;
     });
   }
 
@@ -846,6 +1507,7 @@
         body: JSON.stringify({ workdir }),
       });
       await refreshStatus();
+      await refreshProjects();
       await refreshDiff();
       if (el.workdirEditor) el.workdirEditor.hidden = true;
       alert("已切换工作目录。已有会话会保留上下文，新任务使用该目录。");
@@ -878,30 +1540,208 @@
     });
   }
 
-  el.btnConnection.addEventListener("click", async () => {
+  if (el.approveMode) {
+    el.approveMode.addEventListener("change", async () => {
+      const auto = el.approveMode.value === "auto";
+      try {
+        await api("/v1/settings", {
+          method: "PATCH",
+          body: JSON.stringify({ auto_approve: auto }),
+        });
+        await refreshStatus();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  }
+
+  async function onConnectionClick() {
     try {
-      await refreshConnection();
-      el.connectionDialog.showModal();
+      await openConnectionDialog();
     } catch (err) {
       alert(err.message);
     }
-  });
+  }
+  el.btnConnection.addEventListener("click", onConnectionClick);
+  if (el.btnFooterConnection) el.btnFooterConnection.addEventListener("click", onConnectionClick);
 
   if (el.btnToggleSidebar) {
     el.btnToggleSidebar.addEventListener("click", () => {
-      document.body.classList.toggle("sidebar-collapsed");
+      setSidebarCollapsed(!el.app.classList.contains("sidebar-collapsed"));
     });
-  }
-  function setReviewOpen(open) {
-    document.body.classList.toggle("review-closed", !open);
   }
   if (el.btnToggleReview) {
     el.btnToggleReview.addEventListener("click", () => {
-      setReviewOpen(document.body.classList.contains("review-closed"));
+      setReviewCollapsed(!el.app.classList.contains("review-collapsed"));
     });
   }
   if (el.btnCloseReview) {
-    el.btnCloseReview.addEventListener("click", () => setReviewOpen(false));
+    el.btnCloseReview.addEventListener("click", () => setReviewCollapsed(true));
+  }
+
+  if (el.btnThemeToggle) el.btnThemeToggle.addEventListener("click", toggleTheme);
+  if (el.btnMenuTheme) el.btnMenuTheme.addEventListener("click", () => {
+    toggleTheme();
+    if (el.moreMenu) el.moreMenu.hidden = true;
+  });
+
+  if (el.btnSearch) {
+    el.btnSearch.addEventListener("click", () => {
+      if (!el.sidebarSearch) return;
+      el.sidebarSearch.hidden = !el.sidebarSearch.hidden;
+      if (!el.sidebarSearch.hidden && el.searchInput) el.searchInput.focus();
+    });
+  }
+  if (el.searchInput) {
+    el.searchInput.addEventListener("input", () => {
+      state.searchQuery = el.searchInput.value || "";
+      renderThreads(state.threadsCache);
+      renderProjects(state.projectsCache);
+    });
+  }
+
+  if (el.btnNotify) {
+    el.btnNotify.addEventListener("click", () => {
+      const waiting = state.threadsCache.find((t) => t.status === "waiting_approval");
+      if (state.pendingApprovalId) {
+        el.approvalReason.textContent = state.pendingApprovalReason || "危险命令需要确认";
+        if (!el.approvalDialog.open) el.approvalDialog.showModal();
+      } else if (waiting) {
+        selectThread(waiting.id).catch((err) => alert(err.message));
+      } else {
+        alert("当前没有待审批项");
+      }
+    });
+  }
+
+  if (el.btnAddProject) {
+    el.btnAddProject.addEventListener("click", () => {
+      if (el.workdirEditor) {
+        el.workdirEditor.hidden = false;
+        el.workdirInput.focus();
+      }
+    });
+  }
+
+  if (el.btnNavLibrary) {
+    el.btnNavLibrary.addEventListener("click", () => {
+      openTab("library", "资料库");
+      loadLibrary().catch((err) => alert(err.message));
+    });
+  }
+  if (el.btnNavReview) {
+    el.btnNavReview.addEventListener("click", () => {
+      openTab("review", "代码审查");
+    });
+  }
+  if (el.btnNavPlugins) {
+    el.btnNavPlugins.addEventListener("click", () => {
+      openTab("plugins", "插件");
+    });
+  }
+  if (el.btnNavMore) {
+    el.btnNavMore.addEventListener("click", () => {
+      if (el.moreMenu) el.moreMenu.hidden = !el.moreMenu.hidden;
+    });
+  }
+  if (el.btnMenuRefresh) {
+    el.btnMenuRefresh.addEventListener("click", () => {
+      if (el.moreMenu) el.moreMenu.hidden = true;
+      Promise.all([refreshStatus(), refreshProjects(), refreshDiff(), refreshThreads()]).catch(
+        (err) => alert(err.message)
+      );
+    });
+  }
+
+  document.addEventListener("click", (ev) => {
+    if (!el.moreMenu || el.moreMenu.hidden) return;
+    if (ev.target.closest("#more-menu") || ev.target.closest("#btn-nav-more")) return;
+    el.moreMenu.hidden = true;
+  });
+
+  if (el.btnComposerPlus) {
+    el.btnComposerPlus.addEventListener("click", async () => {
+      const choice = window.prompt("输入工作区相对路径插入，或留空新建会话", "");
+      if (choice == null) return;
+      const path = choice.trim();
+      if (!path) {
+        clearChatView();
+        el.chatInput.focus();
+        return;
+      }
+      const cur = el.chatInput.value;
+      el.chatInput.value = cur ? `${cur}\n${path}` : path;
+      autosizeInput();
+      el.chatInput.focus();
+    });
+  }
+
+  if (el.btnNewTab) el.btnNewTab.addEventListener("click", showLauncher);
+
+  document.querySelectorAll(".launcher-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const kind = card.getAttribute("data-open");
+      if (kind === "sidechat") openTab("sidechat", "侧边聊天");
+      else if (kind === "terminal") openTab("terminal", "终端");
+      else if (kind === "files") {
+        openTab("files", "文件");
+        loadFiles(state.filesPath).catch((err) => alert(err.message));
+      } else if (kind === "review") openTab("review", "代码审查");
+    });
+  });
+
+  if (el.launcherSearch) {
+    let timer = null;
+    el.launcherSearch.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => searchLauncher(el.launcherSearch.value), 180);
+    });
+    el.launcherSearch.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter") return;
+      const q = el.launcherSearch.value.trim();
+      if (!q) return;
+      const first = el.launcherResults && el.launcherResults.querySelector(".launcher-hit");
+      if (first) first.click();
+      else {
+        openFileTab(q).catch((err) => alert(err.message));
+      }
+    });
+  }
+
+  if (el.btnFilesUp) {
+    el.btnFilesUp.addEventListener("click", () => {
+      const parts = state.filesPath.split("/").filter(Boolean);
+      parts.pop();
+      loadFiles(parts.join("/")).catch((err) => alert(err.message));
+    });
+  }
+  if (el.btnFileClose) {
+    el.btnFileClose.addEventListener("click", () => {
+      if (el.fileViewer) el.fileViewer.hidden = true;
+    });
+  }
+
+  if (el.terminalForm) {
+    el.terminalForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const cmd = el.terminalInput.value;
+      el.terminalInput.value = "";
+      await runTerminalCommand(cmd);
+    });
+  }
+  if (el.terminalInput) {
+    el.terminalInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (!state.termHistory.length) return;
+        state.termHistIdx = Math.max(0, state.termHistIdx - 1);
+        el.terminalInput.value = state.termHistory[state.termHistIdx] || "";
+      } else if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        state.termHistIdx = Math.min(state.termHistory.length, state.termHistIdx + 1);
+        el.terminalInput.value = state.termHistory[state.termHistIdx] || "";
+      }
+    });
   }
 
   async function resolveApproval(allow) {
@@ -939,7 +1779,18 @@
     });
   }
 
+  // init theme / layout (default light; review expanded)
+  try {
+    applyTheme(localStorage.getItem(THEME_KEY) || "light");
+    setSidebarCollapsed(localStorage.getItem(SIDEBAR_KEY) === "1");
+    const reviewPref = localStorage.getItem(REVIEW_KEY);
+    setReviewCollapsed(reviewPref === "1" ? true : false);
+  } catch (_) {
+    applyTheme("light");
+    setReviewCollapsed(false);
+  }
+
   bootstrap().catch((err) => {
-    el.topMeta.textContent = `启动失败：${err.message}`;
+    if (el.topMeta) el.topMeta.textContent = `启动失败：${err.message}`;
   });
 })();
