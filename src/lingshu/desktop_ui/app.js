@@ -167,7 +167,16 @@
     renamed: "重命名",
   };
 
-  const MODEL_PRESETS = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4.1"];
+  const MODEL_PRESETS = [
+    "openrouter/free",
+    "z-ai/glm-5.3:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "recursive/flint-v1.1:free",
+  ];
   const DOC_EXTS = [".md", ".markdown", ".txt", ".rst", ".adoc"];
 
   const ICONS = {
@@ -285,6 +294,31 @@
     return html;
   }
 
+  function splitTableRow(line) {
+    let s = String(line || "").trim();
+    if (s.startsWith("|")) s = s.slice(1);
+    if (s.endsWith("|")) s = s.slice(0, -1);
+    return s.split("|").map((c) => c.trim());
+  }
+
+  function isTableSeparatorRow(line) {
+    const cells = splitTableRow(line);
+    if (!cells.length) return false;
+    return cells.every((c) => /^:?-{3,}:?$/.test(String(c || "").trim()));
+  }
+
+  function tableAlignments(sepLine) {
+    return splitTableRow(sepLine).map((c) => {
+      const t = String(c || "").trim();
+      const left = t.startsWith(":");
+      const right = t.endsWith(":");
+      if (left && right) return "center";
+      if (right) return "right";
+      if (left) return "left";
+      return "";
+    });
+  }
+
   function renderMarkdown(text) {
     const src = String(text || "");
     const blocks = [];
@@ -292,27 +326,121 @@
     const replaced = src.replace(/```([^\n`]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
       const key = `@@BLOCK${i++}@@`;
       blocks.push({ key, lang: String(lang || "").trim(), code: String(code || "").replace(/\n$/, "") });
-      return key;
+      return `\n${key}\n`;
     });
-    let html = escapeHtml(replaced);
-    html = html
-      .split(/\n\n+/)
-      .map((para) => {
-        if (para.startsWith("@@BLOCK")) return para;
-        const lines = para.split("\n");
-        if (lines.every((l) => /^[-*]\s+/.test(l))) {
-          return `<ul class="md-ul">${lines
-            .map((l) => `<li class="md-li">${inlineMarkdown(l.replace(/^[-*]\s+/, ""))}</li>`)
-            .join("")}</ul>`;
+    const lines = replaced.split("\n");
+    const out = [];
+    let idx = 0;
+    while (idx < lines.length) {
+      const rawLine = lines[idx];
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        idx += 1;
+        continue;
+      }
+      if (trimmed.startsWith("@@BLOCK")) {
+        out.push(trimmed);
+        idx += 1;
+        continue;
+      }
+      const heading = /^(#{1,6})\s+(.+)$/.exec(rawLine);
+      if (heading) {
+        const level = heading[1].length;
+        const title = inlineMarkdown(escapeHtml(heading[2].trim()));
+        out.push(`<h${level} class="md-h${level}">${title}</h${level}>`);
+        idx += 1;
+        continue;
+      }
+      if (
+        trimmed.includes("|") &&
+        idx + 1 < lines.length &&
+        isTableSeparatorRow(lines[idx + 1])
+      ) {
+        const headerCells = splitTableRow(rawLine);
+        const aligns = tableAlignments(lines[idx + 1]);
+        idx += 2;
+        const bodyRows = [];
+        while (idx < lines.length) {
+          const rowLine = lines[idx];
+          const rowTrim = rowLine.trim();
+          if (!rowTrim || rowTrim.startsWith("@@BLOCK")) break;
+          if (/^#{1,6}\s+/.test(rowLine)) break;
+          if (!rowTrim.includes("|")) break;
+          if (isTableSeparatorRow(rowLine)) break;
+          bodyRows.push(splitTableRow(rowLine));
+          idx += 1;
         }
-        if (lines.every((l) => /^\d+\.\s+/.test(l))) {
-          return `<ol class="md-ol">${lines
-            .map((l) => `<li class="md-li">${inlineMarkdown(l.replace(/^\d+\.\s+/, ""))}</li>`)
-            .join("")}</ol>`;
+        const th = headerCells
+          .map((cell, col) => {
+            const align = aligns[col] ? ` style="text-align:${aligns[col]}"` : "";
+            return `<th${align}>${inlineMarkdown(escapeHtml(cell))}</th>`;
+          })
+          .join("");
+        const body = bodyRows
+          .map((row) => {
+            const tds = headerCells
+              .map((_h, col) => {
+                const cell = row[col] != null ? row[col] : "";
+                const align = aligns[col] ? ` style="text-align:${aligns[col]}"` : "";
+                return `<td${align}>${inlineMarkdown(escapeHtml(cell))}</td>`;
+              })
+              .join("");
+            return `<tr>${tds}</tr>`;
+          })
+          .join("");
+        out.push(
+          `<div class="md-table-wrap"><table class="md-table"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`
+        );
+        continue;
+      }
+      if (/^[-*]\s+/.test(rawLine)) {
+        const items = [];
+        while (idx < lines.length && /^[-*]\s+/.test(lines[idx])) {
+          items.push(lines[idx].replace(/^[-*]\s+/, ""));
+          idx += 1;
         }
-        return `<p class="md-p">${inlineMarkdown(lines.join("<br>"))}</p>`;
-      })
-      .join("");
+        out.push(
+          `<ul class="md-ul">${items
+            .map((item) => `<li class="md-li">${inlineMarkdown(escapeHtml(item))}</li>`)
+            .join("")}</ul>`
+        );
+        continue;
+      }
+      if (/^\d+\.\s+/.test(rawLine)) {
+        const items = [];
+        while (idx < lines.length && /^\d+\.\s+/.test(lines[idx])) {
+          items.push(lines[idx].replace(/^\d+\.\s+/, ""));
+          idx += 1;
+        }
+        out.push(
+          `<ol class="md-ol">${items
+            .map((item) => `<li class="md-li">${inlineMarkdown(escapeHtml(item))}</li>`)
+            .join("")}</ol>`
+        );
+        continue;
+      }
+      const para = [];
+      while (idx < lines.length) {
+        const line = lines[idx];
+        const t = line.trim();
+        if (!t) break;
+        if (t.startsWith("@@BLOCK")) break;
+        if (/^#{1,6}\s+/.test(line)) break;
+        if (/^[-*]\s+/.test(line) || /^\d+\.\s+/.test(line)) break;
+        if (
+          t.includes("|") &&
+          idx + 1 < lines.length &&
+          isTableSeparatorRow(lines[idx + 1])
+        ) {
+          break;
+        }
+        para.push(line);
+        idx += 1;
+      }
+      const paraHtml = inlineMarkdown(escapeHtml(para.join("\n")).replace(/\n/g, "<br>"));
+      out.push(`<p class="md-p">${paraHtml}</p>`);
+    }
+    let html = out.join("");
     for (const b of blocks) {
       const head = `<div class="md-pre-lang"><span>${escapeHtml(b.lang || "code")}</span><button type="button" class="md-copy" data-copy="1">复制</button></div>`;
       const block = `<div class="md-pre-wrap">${head}<pre class="md-pre"><code>${escapeHtml(b.code)}</code></pre></div>`;
@@ -368,6 +496,20 @@
     wrap.innerHTML = renderMarkdown(text);
   }
 
+  function finalizeStreamNode() {
+    if (!state.streamNode) return;
+    state.streamNode.classList.remove("streaming");
+    const frozen = state.streamText;
+    const copyBtn = state.streamNode.querySelector(".msg-actions .icon-btn");
+    if (copyBtn) {
+      copyBtn.onclick = () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(frozen).catch(() => {});
+      };
+    }
+    state.streamNode = null;
+    state.streamText = "";
+  }
+
   function closeProcessGroup() {
     state.processGroup = null;
   }
@@ -396,6 +538,8 @@
   }
 
   function appendProcessStep(kind, payload) {
+    // 先收束进行中的流式助手气泡，保证工具步骤落在时间线正确位置
+    finalizeStreamNode();
     const g = ensureProcessGroup();
     g.steps += 1;
     g.btn.dataset.steps = String(g.steps);
@@ -408,18 +552,20 @@
     step.className = "process-step";
     const label = kind === "tool" ? "调用" : kind === "tool_result" ? "结果" : kind;
     const name = (payload && payload.name) || "";
+    // textContent 保留 Windows 路径反斜杠，避免 HTML/Markdown 转义吞掉
     step.textContent = `${label}${name ? ` · ${name}` : ""}\n${payloadText(payload)}`;
     g.body.appendChild(step);
     scrollChatToBottom();
   }
 
   function appendUserMessage(text) {
+    finalizeStreamNode();
     closeProcessGroup();
     const wrap = document.createElement("div");
     wrap.className = "msg user";
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = text;
+    bubble.textContent = text == null ? "" : String(text);
     wrap.appendChild(bubble);
     el.chatLog.appendChild(wrap);
     scrollChatToBottom();
@@ -451,12 +597,14 @@
   }
 
   function appendSystemMessage(text) {
+    finalizeStreamNode();
     closeProcessGroup();
     const wrap = document.createElement("div");
     wrap.className = "msg system";
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = text;
+    // 审批原因 / 系统提示一律 textContent，完整保留反斜杠
+    bubble.textContent = text == null ? "" : String(text);
     wrap.appendChild(bubble);
     el.chatLog.appendChild(wrap);
     scrollChatToBottom();
@@ -541,6 +689,7 @@
       return;
     }
     if (kindName === "approval" || kindName === "approval_resolved") {
+      // 按事件顺序插入（finalizeStreamNode 在 appendSystemMessage 内），不挪到最终助手回复之后
       appendSystemMessage(payloadText(event.payload) || KIND_LABEL[kindName]);
       return;
     }
@@ -619,6 +768,15 @@
     }
   }
 
+  function syncActiveThreadHeaderTitle(threads) {
+    if (!el.threadTitle || !state.threadId) return;
+    const list = threads || state.threadsCache || [];
+    const cur = list.find((t) => t.id === state.threadId);
+    if (cur && cur.title) {
+      el.threadTitle.textContent = cur.title;
+    }
+  }
+
   function renderThreads(threads) {
     state.threadsCache = threads || [];
     el.threadList.innerHTML = "";
@@ -627,6 +785,7 @@
       const li = document.createElement("li");
       li.innerHTML = '<button type="button" class="thread-item muted"><span class="thread-title">暂无会话</span></button>';
       el.threadList.appendChild(li);
+      syncActiveThreadHeaderTitle(threads);
       return;
     }
     for (const t of list) {
@@ -648,6 +807,7 @@
       li.appendChild(btn);
       el.threadList.appendChild(li);
     }
+    syncActiveThreadHeaderTitle(threads);
     renderProjects(state.projectsCache);
   }
 
@@ -1599,6 +1759,9 @@
         api(`/v1/threads/${state.threadId}`)
           .then((detail) => {
             setThreadStatus(detail.status);
+            if (detail.title && el.threadTitle) {
+              el.threadTitle.textContent = detail.title;
+            }
           })
           .catch(() => {});
       }
@@ -1608,7 +1771,9 @@
 
   function showApproval(id, reason) {
     state.pendingApprovalId = id;
-    state.pendingApprovalReason = reason || "危险命令需要确认";
+    // 原样保留 reason 中的反斜杠（如 src\lingshu\*.py），勿做 escape/replace 剥离
+    state.pendingApprovalReason =
+      reason == null || reason === "" ? "危险命令需要确认" : String(reason);
     el.approvalReason.textContent = state.pendingApprovalReason;
     updateApprovalBanner();
     if (!el.approvalDialog.open) el.approvalDialog.showModal();
@@ -1664,10 +1829,13 @@
     }
     el.chatInput.value = "";
     autosizeInput();
-    await api(`/v1/threads/${tid}/messages`, {
+    const summary = await api(`/v1/threads/${tid}/messages`, {
       method: "POST",
       body: JSON.stringify({ text }),
     });
+    if (summary && summary.title && el.threadTitle) {
+      el.threadTitle.textContent = summary.title;
+    }
     setThreadStatus("running");
     updateEmptyState();
     startPolling();
