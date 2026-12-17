@@ -5,7 +5,15 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from lingshu.tools.base import ToolContext, ToolRegistry, ToolSpec, err, ok, safe_path
+from lingshu.tools.base import (
+    ToolContext,
+    ToolRegistry,
+    ToolSpec,
+    err,
+    ok,
+    resolved_workdir,
+    safe_path,
+)
 
 _MAX_MATCHES = 500
 
@@ -39,21 +47,23 @@ def _glob(ctx: ToolContext, args: dict) -> str:
     pattern = str(args.get("pattern") or "").strip()
     if not pattern:
         return err("pattern 不能为空")
+    work = resolved_workdir(ctx)
     try:
-        matches = list(ctx.workdir.glob(pattern))
+        # 从已 resolve 的根 glob，避免短路径匹配结果无法相对长路径 workdir
+        matches = list(work.glob(pattern))
     except ValueError as exc:
         return err(f"glob 模式无效: {exc}")
 
     files = []
     dirs = []
-    work = ctx.workdir.resolve()
     for path in matches[:_MAX_MATCHES]:
         if path.is_symlink():
             continue
         if not _inside_workdir(work, path):
             continue
         try:
-            rel = str(path.relative_to(work)).replace("\\", "/")
+            rel_path = path if path.is_relative_to(work) else path.resolve()
+            rel = str(rel_path.relative_to(work)).replace("\\", "/")
             if path.is_dir():
                 dirs.append(rel)
             else:
@@ -87,7 +97,7 @@ def _grep(ctx: ToolContext, args: dict) -> str:
     if not base.exists():
         return err(f"路径不存在: {path_arg}")
 
-    work = ctx.workdir.resolve()
+    work = resolved_workdir(ctx)
     if base.is_file():
         if base.is_symlink() or not _inside_workdir(work, base):
             return err(f"路径越出工作目录: {path_arg}")
@@ -111,8 +121,9 @@ def _grep(ctx: ToolContext, args: dict) -> str:
         lines = text.splitlines()
         for i, line in enumerate(lines, start=1):
             if regex.search(line):
+                rel_path = file_path if file_path.is_relative_to(work) else file_path.resolve()
                 matches.append({
-                    "file": str(file_path.relative_to(work)).replace("\\", "/"),
+                    "file": str(rel_path.relative_to(work)).replace("\\", "/"),
                     "line": i,
                     "content": line[:200],
                 })
