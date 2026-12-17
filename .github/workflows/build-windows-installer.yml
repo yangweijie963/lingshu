@@ -8,13 +8,9 @@ on:
       - "pyproject.toml"
       - ".github/workflows/build-windows-installer.yml"
   push:
+    # GitHub Actions 禁止在同一 push 事件上同时写 tags + paths
     branches: [main]
     tags: ["v*"]
-    paths:
-      - "src/**"
-      - "packaging/**"
-      - "pyproject.toml"
-      - ".github/workflows/build-windows-installer.yml"
   workflow_dispatch:
 
 permissions:
@@ -171,18 +167,21 @@ jobs:
           $setup = "dist\Lingshu-Setup-$ver-x64.exe"
           $zip = "dist\Lingshu-$ver-windows-x64-portable.zip"
           $sums = "dist\SHA256SUMS.txt"
-          $notes = @"
-## 灵枢 $ver Windows 桌面端
-
-- **安装包**：``Lingshu-Setup-$ver-x64.exe``（推荐，无需 Python）
-- **便携包**：``Lingshu-$ver-windows-x64-portable.zip``（解压即运行 ``Lingshu.exe``）
-- 校验：见 ``SHA256SUMS.txt``
-
-安装后开始菜单快捷方式「灵枢」；默认保留用户配置 ``%USERPROFILE%\.lingshu``。
-"@
+          # 用数组拼接 notes，避免 @"..."@ 顶格打断 YAML run: | 块
+          $notes = @(
+            "## 灵枢 $ver Windows 桌面端",
+            "",
+            "- **安装包**：``Lingshu-Setup-$ver-x64.exe``（推荐，无需 Python）",
+            "- **便携包**：``Lingshu-$ver-windows-x64-portable.zip``（解压即运行 ``Lingshu.exe``）",
+            "- 校验：见 ``SHA256SUMS.txt``",
+            "",
+            "安装后开始菜单快捷方式「灵枢」；默认保留用户配置 ``%USERPROFILE%\.lingshu``。"
+          ) -join "`n"
+          $notesFile = Join-Path $env:RUNNER_TEMP "lingshu-release-notes.md"
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $setup $zip $sums --title "灵枢 $ver" --notes $notes
+            gh release create $tag $setup $zip $sums --title "灵枢 $ver" --notes-file $notesFile
           }
           else {
             gh release upload $tag $setup $zip $sums --clobber
