@@ -7,7 +7,7 @@
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="app.css" />
 </head>
-<body>
+<body class="review-closed">
   <div id="app">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-top">
@@ -61,30 +61,32 @@
       </div>
       <div id="truncate-banner" class="truncate-banner" hidden></div>
 
-      <div class="main-body">
-        <div id="empty-state" class="empty-state">
-          <h2 id="empty-title">我们该做什么？</h2>
-          <p class="empty-hint muted">描述任务，或先新建会话</p>
-        </div>
-        <div id="chat-log" class="chat-log" hidden></div>
-      </div>
-
-      <div class="composer-dock">
-        <form id="chat-form" class="composer">
-          <textarea id="chat-input" rows="1" placeholder="描述任务，例如：修复测试失败并提交说明…" disabled></textarea>
-          <div class="composer-toolbar">
-            <div class="composer-left">
-              <span class="ctx-chip" id="composer-project" title="">📁 —</span>
-            </div>
-            <div class="composer-right">
-              <select id="model-select" class="model-select" title="模型" disabled>
-                <option value="">模型</option>
-              </select>
-              <button type="submit" class="send-btn" id="btn-send" disabled title="发送">↑</button>
-            </div>
+      <div class="main-pane">
+        <div class="main-body" id="main-body">
+          <div id="empty-state" class="empty-state">
+            <h2 id="empty-title">我们该做什么？</h2>
+            <p class="empty-hint muted">描述任务，或先新建会话</p>
           </div>
-        </form>
-        <p class="composer-hint muted" id="composer-hint"></p>
+          <div id="chat-log" class="chat-log" hidden></div>
+        </div>
+
+        <div class="composer-dock">
+          <form id="chat-form" class="composer">
+            <textarea id="chat-input" rows="1" placeholder="描述任务，例如：修复测试失败并提交说明…" disabled></textarea>
+            <div class="composer-toolbar">
+              <div class="composer-left">
+                <span class="ctx-chip" id="composer-project" title="">📁 —</span>
+              </div>
+              <div class="composer-right">
+                <select id="model-select" class="model-select" title="模型" disabled>
+                  <option value="">模型</option>
+                </select>
+                <button type="submit" class="send-btn" id="btn-send" disabled title="发送">↑</button>
+              </div>
+            </div>
+          </form>
+          <p class="composer-hint muted" id="composer-hint"></p>
+        </div>
       </div>
     </div>
 

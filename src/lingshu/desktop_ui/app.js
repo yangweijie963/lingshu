@@ -16,6 +16,8 @@
     diffRefreshPending: false,
     threadsCache: [],
     composing: false,
+    streamNode: null,
+    streamText: "",
   };
 
   const el = {
@@ -25,6 +27,8 @@
     threadList: document.getElementById("thread-list"),
     threadTitle: document.getElementById("thread-title"),
     threadStatus: document.getElementById("thread-status"),
+    mainBody: document.getElementById("main-body"),
+    mainColumn: document.querySelector(".main-column"),
     chatLog: document.getElementById("chat-log"),
     reviewLog: document.getElementById("review-log"),
     chatInput: document.getElementById("chat-input"),
@@ -207,6 +211,36 @@
     return KIND_LABEL[kind] || kind;
   }
 
+  function scrollChatToBottom() {
+    const body = el.mainBody;
+    if (body) body.scrollTop = body.scrollHeight;
+  }
+
+  function bindMarkdownCopy(wrap, fallbackText) {
+    wrap.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-copy]");
+      if (!btn) return;
+      const code = btn.parentElement && btn.parentElement.nextElementSibling;
+      const value = code ? code.textContent : fallbackText;
+      if (navigator.clipboard && value) {
+        navigator.clipboard.writeText(value).catch(() => {});
+      }
+    });
+  }
+
+  function setMarkdownBody(node, text) {
+    let wrap = node.querySelector(".md-body");
+    if (!wrap) {
+      const old = node.querySelector("pre");
+      if (old) old.remove();
+      wrap = document.createElement("div");
+      wrap.className = "md-body";
+      node.appendChild(wrap);
+      bindMarkdownCopy(wrap, text);
+    }
+    wrap.innerHTML = renderMarkdown(text);
+  }
+
   function appendEvent(target, event) {
     const node = document.createElement("div");
     const kindName = event.kind || "";
@@ -227,15 +261,7 @@
       const wrap = document.createElement("div");
       wrap.className = "md-body";
       wrap.innerHTML = renderMarkdown(text);
-      wrap.addEventListener("click", (ev) => {
-        const btn = ev.target.closest("[data-copy]");
-        if (!btn) return;
-        const code = btn.parentElement && btn.parentElement.nextElementSibling;
-        const value = code ? code.textContent : text;
-        if (navigator.clipboard && value) {
-          navigator.clipboard.writeText(value).catch(() => {});
-        }
-      });
+      bindMarkdownCopy(wrap, text);
       node.appendChild(kind);
       node.appendChild(wrap);
     } else {
@@ -244,7 +270,57 @@
       node.appendChild(body);
     }
     target.appendChild(node);
-    target.scrollTop = target.scrollHeight;
+    if (target === el.chatLog) scrollChatToBottom();
+  }
+
+  function isSuccessfulDone(payload) {
+    if (!payload || typeof payload !== "object") return true;
+    if (payload.ok === false) return false;
+    if (payload.error) return false;
+    return true;
+  }
+
+  function appendChatEvent(event) {
+    const kindName = event.kind || "";
+    // 成功完成只更新状态栏，不在对话流里刷 {"ok": true}
+    if (kindName === "done" && isSuccessfulDone(event.payload)) {
+      return;
+    }
+    // 流式 delta 合并到同一气泡；最终 assistant 只刷新该气泡，避免双份回复
+    if (kindName === "delta") {
+      const piece =
+        event.payload && event.payload.text != null
+          ? String(event.payload.text)
+          : payloadText(event.payload);
+      if (!state.streamNode) {
+        state.streamNode = document.createElement("div");
+        state.streamNode.className = "event assistant streaming";
+        const kind = document.createElement("div");
+        kind.className = "kind";
+        kind.textContent = KIND_LABEL.assistant;
+        state.streamNode.appendChild(kind);
+        el.chatLog.appendChild(state.streamNode);
+        state.streamText = "";
+      }
+      state.streamText += piece;
+      setMarkdownBody(state.streamNode, state.streamText);
+      scrollChatToBottom();
+      return;
+    }
+    if (kindName === "assistant") {
+      const text = payloadText(event.payload);
+      if (state.streamNode) {
+        setMarkdownBody(state.streamNode, text);
+        state.streamNode.classList.remove("streaming");
+        state.streamNode = null;
+        state.streamText = "";
+        scrollChatToBottom();
+        return;
+      }
+      appendEvent(el.chatLog, event);
+      return;
+    }
+    appendEvent(el.chatLog, event);
   }
 
   function updateEmptyState() {
@@ -253,6 +329,7 @@
     const showEmpty = !hasThread || !hasEvents;
     if (el.emptyState) el.emptyState.hidden = !showEmpty;
     el.chatLog.hidden = showEmpty;
+    if (el.mainColumn) el.mainColumn.classList.toggle("is-empty", showEmpty);
     const name = projectNameFromPath(state.status && state.status.workdir);
     if (el.emptyTitle) {
       el.emptyTitle.textContent = hasThread
@@ -346,9 +423,10 @@
     const lines = String(text || "").split("\n");
     for (const line of lines) {
       const span = document.createElement("div");
-      if (line.startsWith("+") && !line.startsWith("+++")) span.className = "diff-line-add";
-      else if (line.startsWith("-") && !line.startsWith("---")) span.className = "diff-line-del";
-      else if (line.startsWith("@@")) span.className = "diff-line-hunk";
+      span.className = "diff-line";
+      if (line.startsWith("+") && !line.startsWith("+++")) span.classList.add("diff-line-add");
+      else if (line.startsWith("-") && !line.startsWith("---")) span.classList.add("diff-line-del");
+      else if (line.startsWith("@@")) span.classList.add("diff-line-hunk");
       span.textContent = line || " ";
       el.diffViewBody.appendChild(span);
     }
@@ -504,7 +582,10 @@
     state.status = await api("/v1/status");
     const s = state.status;
     const mockTag = s.mock ? "（mock）" : "";
-    el.topMeta.textContent = `模型 ${s.model}${mockTag} · 密钥 ${s.has_api_key ? "已配置" : "未配置"} · 手机 ${s.device_count} 台`;
+    // 用 NBSP 绑住「N 台」，避免窄侧栏把「台」挤成孤字换行
+    el.topMeta.textContent = `模型 ${s.model}${mockTag} · 密钥 ${
+      s.has_api_key ? "已配置" : "未配置"
+    } · 手机 ${s.device_count}\u00a0台`;
     el.workdirInput.value = s.workdir || "";
     el.workdirLabel.textContent = `工作目录 · ${s.workdir || ""}`;
     const name = projectNameFromPath(s.workdir);
@@ -558,6 +639,8 @@
     updateApprovalBanner();
     el.chatLog.innerHTML = "";
     el.reviewLog.innerHTML = "";
+    state.streamNode = null;
+    state.streamText = "";
     if (el.truncateBanner) el.truncateBanner.hidden = true;
     await refreshThreads();
     const detail = await api(`/v1/threads/${id}`);
@@ -583,10 +666,10 @@
     if (kind === "tool" || kind === "tool_result" || kind === "approval" || kind === "approval_resolved") {
       appendEvent(el.reviewLog, event);
     }
-    if (kind !== "delta") {
-      appendEvent(el.chatLog, event);
-    } else if (!initial) {
-      appendEvent(el.chatLog, event);
+    if (kind === "delta") {
+      if (!initial) appendChatEvent(event);
+    } else {
+      appendChatEvent(event);
     }
     if (kind === "approval" && event.payload && event.payload.id) {
       showApproval(event.payload.id, event.payload.reason || "");

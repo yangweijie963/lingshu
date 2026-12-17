@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg-main: #181818;
   --bg-sidebar: #262626;
   --bg-elevated: #232323;
@@ -39,6 +40,30 @@ html, body {
   font-family: var(--font);
   font-size: 14px;
   line-height: 1.45;
+  color-scheme: dark;
+}
+
+/* 深色细滚动条：去掉 WebView2 默认粗白条 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+  background-clip: content-box;
 }
 
 [hidden] { display: none !important; }
@@ -239,7 +264,11 @@ body.sidebar-collapsed .sidebar {
   font-size: 12px;
   color: var(--text-tertiary);
   padding: 0 8px;
-  line-height: 1.4;
+  line-height: 1.35;
+  /* 避免「手机 1 台」的「台」被挤成孤字换行 */
+  overflow-wrap: normal;
+  word-break: keep-all;
+  white-space: normal;
 }
 
 .main-column {
@@ -249,6 +278,13 @@ body.sidebar-collapsed .sidebar {
   min-height: 0;
   background: var(--bg-main);
   position: relative;
+}
+
+.main-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .main-topbar {
@@ -320,16 +356,17 @@ body.sidebar-collapsed .sidebar {
 .main-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
 }
 
 .empty-state {
-  margin: auto;
+  margin: 0 auto;
   max-width: 780px;
   width: 100%;
-  padding: 48px 24px 24px;
+  padding: 24px 24px 8px;
   text-align: center;
 }
 .empty-state h2 {
@@ -344,10 +381,22 @@ body.sidebar-collapsed .sidebar {
   max-width: 780px;
   width: 100%;
   margin: 0 auto;
-  padding: 20px 24px 120px;
+  padding: 20px 24px 28px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+/* 空态：欢迎语 + 输入框一起垂直居中（贴近 Codex） */
+.main-column.is-empty .main-pane {
+  justify-content: center;
+}
+.main-column.is-empty .main-body {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.main-column.is-empty .composer-dock {
+  padding-top: 8px;
 }
 
 .event {
@@ -470,10 +519,10 @@ body.sidebar-collapsed .sidebar {
 }
 
 .composer-dock {
-  position: sticky;
-  bottom: 0;
-  padding: 0 24px 16px;
-  background: linear-gradient(to top, var(--bg-main) 70%, transparent);
+  flex-shrink: 0;
+  position: relative;
+  padding: 8px 24px 16px;
+  background: var(--bg-main);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -524,20 +573,28 @@ body.sidebar-collapsed .sidebar {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.model-select {
+.model-select,
+#model-select {
   appearance: none;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  background-color: #232323;
+  color: #f3f3f3;
   font: inherit;
   font-size: 12px;
   padding: 4px 8px;
   border-radius: 999px;
   max-width: 160px;
   cursor: pointer;
+  color-scheme: dark;
 }
-.model-select:hover { background: var(--bg-hover); color: var(--text); }
-.model-select:disabled { opacity: 0.5; cursor: default; }
+#model-select option {
+  background-color: #232323;
+  color: #f3f3f3;
+}
+.model-select:hover,
+#model-select:hover { background-color: #2a2a2a; color: #f3f3f3; }
+.model-select:disabled,
+#model-select:disabled { opacity: 0.5; cursor: default; }
 
 .send-btn {
   width: 32px;
@@ -673,17 +730,25 @@ body.review-closed .review-pane {
 }
 .diff-view-body {
   flex: 1;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: auto;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.45;
   padding: 0;
   margin: 0;
+  white-space: pre;
 }
+.diff-view-body .diff-line,
 .diff-view-body div {
+  display: block;
   padding: 0 12px;
-  white-space: pre-wrap;
-  word-break: break-all;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+  min-width: 100%;
+  width: max-content;
+  box-sizing: border-box;
 }
 .diff-line-add { background: var(--add-bg); color: var(--text); }
 .diff-line-del { background: var(--del-bg); color: var(--text); }
