@@ -9,81 +9,114 @@
 </head>
 <body>
   <div id="app">
-    <header class="topbar">
-      <div class="brand">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
         <span class="brand-mark">灵枢</span>
-        <span class="brand-sub">电脑端 · Windows</span>
+        <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="折叠侧栏" aria-label="折叠侧栏">☰</button>
       </div>
-      <div class="top-meta" id="top-meta">连接中…</div>
-      <button type="button" class="btn ghost" id="btn-connection">手机遥控</button>
-    </header>
 
-    <div id="approval-banner" class="approval-banner" hidden>
-      <span class="text">有待审批</span>
-      <button type="button" class="btn" id="btn-reopen-approval">打开审批</button>
-    </div>
+      <button type="button" class="nav-new" id="btn-new-thread" title="新建会话">
+        <span class="nav-ico" aria-hidden="true">✎</span>
+        <span>新建会话</span>
+      </button>
 
-    <main class="layout">
-      <aside class="col left">
-        <section class="panel">
-          <h2>项目</h2>
+      <div class="sidebar-section">
+        <div class="section-label">项目</div>
+        <div class="project-row" id="project-row" title="">
+          <span class="nav-ico" aria-hidden="true">📁</span>
+          <span class="project-name" id="project-name">—</span>
+          <button type="button" class="link-btn" id="btn-show-workdir">切换</button>
+        </div>
+        <div class="workdir-editor" id="workdir-editor" hidden>
           <p class="muted" id="workdir-label">工作目录</p>
           <div class="row">
-            <input id="workdir-input" type="text" placeholder="例如 C:\\Users\\me\\project" />
-            <button type="button" class="btn" id="btn-workdir">切换</button>
+            <input id="workdir-input" type="text" placeholder="例如 C:\Users\me\project" />
+            <button type="button" class="btn" id="btn-workdir">应用</button>
           </div>
-        </section>
-        <section class="panel grow">
-          <div class="row between">
-            <h2>会话</h2>
-            <button type="button" class="btn primary" id="btn-new-thread">新建</button>
-          </div>
-          <ul id="thread-list" class="thread-list"></ul>
-        </section>
-      </aside>
-
-      <section class="col center">
-        <div class="panel grow chat-panel">
-          <div class="row between chat-head">
-            <div class="row chat-title-row">
-              <h2 id="thread-title">选择或新建会话</h2>
-              <span class="badge" id="thread-status"></span>
-            </div>
-            <button type="button" class="btn danger" id="btn-interrupt" hidden>中断</button>
-          </div>
-          <div id="truncate-banner" class="truncate-banner" hidden></div>
-          <div id="chat-log" class="chat-log"></div>
-          <form id="chat-form" class="chat-form">
-            <textarea id="chat-input" rows="3" placeholder="描述任务，例如：修复测试失败并提交说明…" disabled></textarea>
-            <button type="submit" class="btn primary" id="btn-send" disabled>发送</button>
-          </form>
         </div>
-      </section>
+        <ul id="thread-list" class="thread-list"></ul>
+      </div>
 
-      <aside class="col right">
-        <section class="panel grow review-panel">
-          <div class="row between">
-            <h2>审阅</h2>
-            <button type="button" class="btn ghost" id="btn-refresh-diff" title="刷新改动">刷新</button>
-          </div>
-          <p class="muted">本工作区改动（含未跟踪新文件）</p>
-          <div id="diff-empty" class="muted diff-empty">暂无改动</div>
-          <div id="diff-error" class="diff-error" hidden></div>
-          <ul id="diff-file-list" class="diff-file-list"></ul>
-          <div id="diff-view" class="diff-view" hidden>
-            <div class="row between diff-view-head">
-              <strong id="diff-view-path"></strong>
-              <button type="button" class="btn ghost" id="btn-diff-close">关闭</button>
+      <div class="sidebar-footer">
+        <button type="button" class="nav-foot" id="btn-connection">手机遥控</button>
+        <div class="top-meta" id="top-meta">连接中…</div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="main-topbar">
+        <div class="main-top-left">
+          <h1 id="thread-title">选择或新建会话</h1>
+          <span class="badge" id="thread-status"></span>
+        </div>
+        <div class="main-top-right">
+          <button type="button" class="btn danger ghost" id="btn-interrupt" hidden>中断</button>
+          <button type="button" class="btn ghost" id="btn-toggle-review" title="审阅面板">审阅</button>
+        </div>
+      </header>
+
+      <div id="approval-banner" class="approval-banner" hidden>
+        <span class="text">有待审批</span>
+        <button type="button" class="btn" id="btn-reopen-approval">打开审批</button>
+      </div>
+      <div id="truncate-banner" class="truncate-banner" hidden></div>
+
+      <div class="main-body">
+        <div id="empty-state" class="empty-state">
+          <h2 id="empty-title">我们该做什么？</h2>
+          <p class="empty-hint muted">描述任务，或先新建会话</p>
+        </div>
+        <div id="chat-log" class="chat-log" hidden></div>
+      </div>
+
+      <div class="composer-dock">
+        <form id="chat-form" class="composer">
+          <textarea id="chat-input" rows="1" placeholder="描述任务，例如：修复测试失败并提交说明…" disabled></textarea>
+          <div class="composer-toolbar">
+            <div class="composer-left">
+              <span class="ctx-chip" id="composer-project" title="">📁 —</span>
             </div>
-            <pre id="diff-view-body" class="diff-view-body"></pre>
+            <div class="composer-right">
+              <select id="model-select" class="model-select" title="模型" disabled>
+                <option value="">模型</option>
+              </select>
+              <button type="submit" class="send-btn" id="btn-send" disabled title="发送">↑</button>
+            </div>
           </div>
-          <details class="activity-fold">
-            <summary>工具与审批记录</summary>
-            <div id="review-log" class="review-log"></div>
-          </details>
-        </section>
-      </aside>
-    </main>
+        </form>
+        <p class="composer-hint muted" id="composer-hint"></p>
+      </div>
+    </div>
+
+    <aside class="review-pane" id="review-pane">
+      <div class="review-head">
+        <div class="review-head-left">
+          <strong>审阅</strong>
+          <span class="muted" id="review-summary"></span>
+        </div>
+        <div class="review-head-right">
+          <button type="button" class="icon-btn" id="btn-refresh-diff" title="刷新改动">↻</button>
+          <button type="button" class="icon-btn" id="btn-close-review" title="关闭审阅">✕</button>
+        </div>
+      </div>
+      <div id="diff-empty" class="muted diff-empty">暂无改动</div>
+      <div id="diff-error" class="diff-error" hidden></div>
+      <ul id="diff-file-list" class="diff-file-list"></ul>
+      <div id="diff-view" class="diff-view" hidden>
+        <div class="row between diff-view-head">
+          <div>
+            <strong id="diff-view-path"></strong>
+            <span class="muted" id="diff-view-stats"></span>
+          </div>
+          <button type="button" class="btn ghost" id="btn-diff-close">关闭</button>
+        </div>
+        <div id="diff-view-body" class="diff-view-body"></div>
+      </div>
+      <details class="activity-fold">
+        <summary>工具与审批记录</summary>
+        <div id="review-log" class="review-log"></div>
+      </details>
+    </aside>
   </div>
 
   <dialog id="connection-dialog">

@@ -14,6 +14,8 @@
     selectedDiffPath: null,
     diffRefreshInflight: false,
     diffRefreshPending: false,
+    threadsCache: [],
+    composing: false,
   };
 
   const el = {
@@ -54,6 +56,20 @@
     connInvite: document.getElementById("conn-invite"),
     connUri: document.getElementById("conn-uri"),
     connHint: document.getElementById("conn-hint"),
+    emptyState: document.getElementById("empty-state"),
+    emptyTitle: document.getElementById("empty-title"),
+    projectName: document.getElementById("project-name"),
+    projectRow: document.getElementById("project-row"),
+    workdirEditor: document.getElementById("workdir-editor"),
+    btnShowWorkdir: document.getElementById("btn-show-workdir"),
+    btnToggleSidebar: document.getElementById("btn-toggle-sidebar"),
+    btnToggleReview: document.getElementById("btn-toggle-review"),
+    btnCloseReview: document.getElementById("btn-close-review"),
+    reviewSummary: document.getElementById("review-summary"),
+    diffViewStats: document.getElementById("diff-view-stats"),
+    modelSelect: document.getElementById("model-select"),
+    composerProject: document.getElementById("composer-project"),
+    composerHint: document.getElementById("composer-hint"),
   };
 
   const KIND_LABEL = {
@@ -77,6 +93,8 @@
     deleted: "删除",
     renamed: "重命名",
   };
+
+  const MODEL_PRESETS = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4.1"];
 
   async function api(path, options = {}) {
     const headers = Object.assign(
@@ -103,6 +121,72 @@
     );
   }
 
+  function projectNameFromPath(workdir) {
+    const raw = String(workdir || "").replace(/[\\/]+$/, "");
+    if (!raw) return "项目";
+    const parts = raw.split(/[\\/]/).filter(Boolean);
+    return parts[parts.length - 1] || raw;
+  }
+
+  function relativeTime(iso) {
+    if (!iso) return "";
+    const t = Date.parse(iso);
+    if (Number.isNaN(t)) return "";
+    const sec = Math.max(0, Math.floor((Date.now() - t) / 1000));
+    if (sec < 45) return "刚刚";
+    if (sec < 3600) return `${Math.floor(sec / 60)} 分钟`;
+    if (sec < 86400) return `${Math.floor(sec / 3600)} 小时`;
+    const days = Math.floor(sec / 86400);
+    return `${days} 天`;
+  }
+
+  function countDiffStats(diffText) {
+    let plus = 0;
+    let minus = 0;
+    for (const line of String(diffText || "").split("\n")) {
+      if (line.startsWith("+") && !line.startsWith("+++")) plus += 1;
+      else if (line.startsWith("-") && !line.startsWith("---")) minus += 1;
+    }
+    return { plus, minus };
+  }
+
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderMarkdown(text) {
+    const src = String(text || "");
+    const blocks = [];
+    let i = 0;
+    const replaced = src.replace(/```([^\n`]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
+      const key = `@@BLOCK${i++}@@`;
+      blocks.push({ key, lang: String(lang || "").trim(), code: String(code || "").replace(/\n$/, "") });
+      return key;
+    });
+    let html = escapeHtml(replaced);
+    html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+    html = html
+      .split(/\n\n+/)
+      .map((para) => {
+        const lines = para.split("\n");
+        if (lines.every((l) => /^[-*]\s+/.test(l))) {
+          return `<ul>${lines.map((l) => `<li>${l.replace(/^[-*]\s+/, "")}</li>`).join("")}</ul>`;
+        }
+        return `<p>${lines.join("<br>")}</p>`;
+      })
+      .join("");
+    for (const b of blocks) {
+      const head = `<div class="code-head"><span>${escapeHtml(b.lang || "code")}</span><button type="button" class="code-copy" data-copy="1">复制</button></div>`;
+      const block = `<pre class="code-block">${head}<code>${escapeHtml(b.code)}</code></pre>`;
+      html = html.split(b.key).join(block);
+    }
+    return html;
+  }
+
   function payloadText(payload) {
     if (!payload || typeof payload !== "object") return String(payload || "");
     if (payload.text != null) return String(payload.text);
@@ -116,34 +200,90 @@
     return JSON.stringify(payload, null, 2);
   }
 
+  function toolFoldLabel(kind, payload) {
+    const name = (payload && payload.name) || "命令";
+    if (kind === "tool") return `运行 ${name}`;
+    if (kind === "tool_result") return `已运行 ${name}`;
+    return KIND_LABEL[kind] || kind;
+  }
+
   function appendEvent(target, event) {
     const node = document.createElement("div");
-    node.className = `event ${event.kind || ""}`;
+    const kindName = event.kind || "";
+    node.className = `event ${kindName}`;
     const kind = document.createElement("div");
     kind.className = "kind";
-    kind.textContent = KIND_LABEL[event.kind] || event.kind;
+    if (kindName === "tool" || kindName === "tool_result") {
+      kind.textContent = toolFoldLabel(kindName, event.payload);
+      node.classList.add("collapsed");
+      kind.style.cursor = "pointer";
+      kind.addEventListener("click", () => node.classList.toggle("collapsed"));
+    } else {
+      kind.textContent = KIND_LABEL[kindName] || kindName;
+    }
     const body = document.createElement("pre");
-    body.textContent = payloadText(event.payload);
-    node.appendChild(kind);
-    node.appendChild(body);
+    const text = payloadText(event.payload);
+    if (kindName === "assistant" || kindName === "delta") {
+      const wrap = document.createElement("div");
+      wrap.className = "md-body";
+      wrap.innerHTML = renderMarkdown(text);
+      wrap.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-copy]");
+        if (!btn) return;
+        const code = btn.parentElement && btn.parentElement.nextElementSibling;
+        const value = code ? code.textContent : text;
+        if (navigator.clipboard && value) {
+          navigator.clipboard.writeText(value).catch(() => {});
+        }
+      });
+      node.appendChild(kind);
+      node.appendChild(wrap);
+    } else {
+      body.textContent = text;
+      node.appendChild(kind);
+      node.appendChild(body);
+    }
     target.appendChild(node);
     target.scrollTop = target.scrollHeight;
   }
 
+  function updateEmptyState() {
+    const hasThread = Boolean(state.threadId);
+    const hasEvents = el.chatLog.children.length > 0;
+    const showEmpty = !hasThread || !hasEvents;
+    if (el.emptyState) el.emptyState.hidden = !showEmpty;
+    el.chatLog.hidden = showEmpty;
+    const name = projectNameFromPath(state.status && state.status.workdir);
+    if (el.emptyTitle) {
+      el.emptyTitle.textContent = hasThread
+        ? `要在 ${name} 中构建什么？`
+        : "我们该做什么？";
+    }
+  }
+
   function renderThreads(threads) {
+    state.threadsCache = threads || [];
     el.threadList.innerHTML = "";
     if (!threads.length) {
       const empty = document.createElement("li");
-      empty.innerHTML = '<div class="title">暂无会话</div><div class="meta">点击「新建」开始</div>';
+      empty.innerHTML = '<div class="title">暂无会话</div><div class="meta">点击「新建会话」开始</div>';
       el.threadList.appendChild(empty);
       return;
     }
     for (const t of threads) {
       const li = document.createElement("li");
       if (t.id === state.threadId) li.classList.add("active");
-      li.innerHTML = `<div class="title"></div><div class="meta"></div>`;
-      li.querySelector(".title").textContent = t.title || "会话";
-      li.querySelector(".meta").textContent = statusLabel(t.status);
+      const dot = document.createElement("span");
+      dot.className = `status-dot ${t.status || ""}`;
+      const title = document.createElement("div");
+      title.className = "title";
+      title.textContent = t.title || "会话";
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = relativeTime(t.created_at) || statusLabel(t.status);
+      li.appendChild(dot);
+      li.appendChild(title);
+      li.appendChild(meta);
       li.addEventListener("click", () => selectThread(t.id));
       el.threadList.appendChild(li);
     }
@@ -152,6 +292,7 @@
   function setComposerEnabled(on) {
     el.chatInput.disabled = !on;
     el.btnSend.disabled = !on;
+    if (el.modelSelect) el.modelSelect.disabled = !on || state.threadStatus === "running";
   }
 
   function setThreadStatus(status) {
@@ -162,8 +303,20 @@
     if (el.btnInterrupt) {
       el.btnInterrupt.hidden = !(state.threadId && busy);
     }
-    // 运行中仍可输入草稿，但发送会由服务端拒绝；中断后立即可发
-    setComposerEnabled(Boolean(state.threadId));
+    const canType = true;
+    setComposerEnabled(canType);
+    if (el.composerHint) {
+      if (status === "running") {
+        el.composerHint.textContent = "任务进行中，可先中断后再发送";
+      } else if (status === "waiting_approval") {
+        el.composerHint.textContent = "等待批准危险命令";
+      } else {
+        el.composerHint.textContent = "";
+      }
+    }
+    if (el.modelSelect) {
+      el.modelSelect.disabled = status === "running";
+    }
   }
 
   function updateApprovalBanner() {
@@ -185,6 +338,7 @@
       kind: "notice",
       payload: { message: `较早的事件已截断（截断点 id=${beforeId}）` },
     });
+    updateEmptyState();
   }
 
   function renderDiffLines(text) {
@@ -212,7 +366,29 @@
     }
     el.diffView.hidden = false;
     el.diffViewPath.textContent = file.path;
+    const stats = countDiffStats(file.diff || "");
+    if (el.diffViewStats) {
+      el.diffViewStats.textContent = ` +${stats.plus} −${stats.minus}`;
+    }
     renderDiffLines(file.diff || "（无 diff 内容）");
+  }
+
+  function updateReviewSummary(files) {
+    let plus = 0;
+    let minus = 0;
+    for (const f of files) {
+      const s = countDiffStats(f.diff || "");
+      plus += s.plus;
+      minus += s.minus;
+    }
+    if (el.reviewSummary) {
+      el.reviewSummary.textContent = files.length
+        ? `${files.length} 个文件  +${plus} −${minus}`
+        : "";
+    }
+    if (el.btnToggleReview) {
+      el.btnToggleReview.textContent = files.length ? `审阅 · ${files.length}` : "审阅";
+    }
   }
 
   function renderDiffList(payload) {
@@ -227,6 +403,7 @@
       el.diffError.textContent = "";
     }
     el.diffEmpty.hidden = files.length > 0;
+    updateReviewSummary(files);
     if (!files.length) {
       el.diffView.hidden = true;
       state.selectedDiffPath = null;
@@ -242,8 +419,13 @@
       const tag = document.createElement("span");
       tag.className = `tag ${file.status || ""}`;
       tag.textContent = STATUS_LABEL[file.status] || file.status || "改动";
+      const stat = document.createElement("span");
+      stat.className = "stat";
+      const s = countDiffStats(file.diff || "");
+      stat.innerHTML = `<span class="plus">+${s.plus}</span> <span class="minus">−${s.minus}</span>`;
       li.appendChild(path);
       li.appendChild(tag);
+      li.appendChild(stat);
       li.addEventListener("click", () => showDiffFile(file.path));
       el.diffFileList.appendChild(li);
     }
@@ -278,6 +460,30 @@
     }
   }
 
+  function fillModelSelect(current) {
+    if (!el.modelSelect) return;
+    const cur = String(current || "").trim();
+    const options = [];
+    if (cur) options.push(cur);
+    for (const m of MODEL_PRESETS) {
+      if (!options.includes(m)) options.push(m);
+    }
+    options.push("__custom__");
+    el.modelSelect.innerHTML = "";
+    for (const m of options) {
+      const opt = document.createElement("option");
+      if (m === "__custom__") {
+        opt.value = "__custom__";
+        opt.textContent = "自定义…";
+      } else {
+        opt.value = m;
+        opt.textContent = m;
+      }
+      el.modelSelect.appendChild(opt);
+    }
+    el.modelSelect.value = cur || options[0];
+  }
+
   async function bootstrap() {
     const boot = await api("/v1/desktop/bootstrap");
     state.token = boot.token;
@@ -285,6 +491,8 @@
     await refreshThreads();
     await refreshConnection();
     await refreshDiff();
+    updateEmptyState();
+    setComposerEnabled(true);
     if (!state.listTimer) {
       state.listTimer = setInterval(() => {
         refreshThreads().catch(() => {});
@@ -299,6 +507,15 @@
     el.topMeta.textContent = `模型 ${s.model}${mockTag} · 密钥 ${s.has_api_key ? "已配置" : "未配置"} · 手机 ${s.device_count} 台`;
     el.workdirInput.value = s.workdir || "";
     el.workdirLabel.textContent = `工作目录 · ${s.workdir || ""}`;
+    const name = projectNameFromPath(s.workdir);
+    if (el.projectName) el.projectName.textContent = name;
+    if (el.projectRow) el.projectRow.title = s.workdir || "";
+    if (el.composerProject) {
+      el.composerProject.textContent = `📁 ${name}`;
+      el.composerProject.title = s.workdir || "";
+    }
+    fillModelSelect(s.model);
+    updateEmptyState();
   }
 
   async function refreshThreads() {
@@ -356,6 +573,7 @@
     for (const approval of detail.approvals || []) {
       showApproval(approval.id, approval.reason);
     }
+    updateEmptyState();
     await refreshDiff();
     startPolling();
   }
@@ -393,6 +611,7 @@
           .catch(() => {});
       }
     }
+    updateEmptyState();
   }
 
   function showApproval(id, reason) {
@@ -427,6 +646,40 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  function autosizeInput() {
+    const ta = el.chatInput;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(180, Math.max(24, ta.scrollHeight))}px`;
+  }
+
+  async function ensureThread() {
+    if (state.threadId) return state.threadId;
+    const thread = await api("/v1/threads", {
+      method: "POST",
+      body: JSON.stringify({ title: "新会话" }),
+    });
+    await refreshThreads();
+    await selectThread(thread.id);
+    return thread.id;
+  }
+
+  async function sendMessage(text) {
+    const tid = await ensureThread();
+    if (state.threadStatus === "running") {
+      alert("任务进行中，可先中断后再发送");
+      return;
+    }
+    el.chatInput.value = "";
+    autosizeInput();
+    await api(`/v1/threads/${tid}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+    setThreadStatus("running");
+    updateEmptyState();
+    startPolling();
+  }
+
   el.btnNew.addEventListener("click", async () => {
     try {
       const thread = await api("/v1/threads", {
@@ -435,6 +688,7 @@
       });
       await refreshThreads();
       await selectThread(thread.id);
+      el.chatInput.focus();
     } catch (err) {
       alert(err.message);
     }
@@ -443,19 +697,28 @@
   el.chatForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const text = el.chatInput.value.trim();
-    if (!text || !state.threadId) return;
-    el.chatInput.value = "";
+    if (!text) return;
     try {
-      await api(`/v1/threads/${state.threadId}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ text }),
-      });
-      setThreadStatus("running");
-      startPolling();
+      await sendMessage(text);
     } catch (err) {
       alert(err.message);
     }
   });
+
+  el.chatInput.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter") return;
+    if (ev.shiftKey) return;
+    if (ev.isComposing || state.composing) return;
+    ev.preventDefault();
+    el.chatForm.requestSubmit();
+  });
+  el.chatInput.addEventListener("compositionstart", () => {
+    state.composing = true;
+  });
+  el.chatInput.addEventListener("compositionend", () => {
+    state.composing = false;
+  });
+  el.chatInput.addEventListener("input", autosizeInput);
 
   el.btnInterrupt.addEventListener("click", async () => {
     if (!state.threadId) return;
@@ -483,6 +746,14 @@
     }
   });
 
+  if (el.btnShowWorkdir) {
+    el.btnShowWorkdir.addEventListener("click", () => {
+      if (!el.workdirEditor) return;
+      el.workdirEditor.hidden = !el.workdirEditor.hidden;
+      if (!el.workdirEditor.hidden) el.workdirInput.focus();
+    });
+  }
+
   el.btnWorkdir.addEventListener("click", async () => {
     const workdir = el.workdirInput.value.trim();
     if (!workdir) return;
@@ -493,11 +764,36 @@
       });
       await refreshStatus();
       await refreshDiff();
+      if (el.workdirEditor) el.workdirEditor.hidden = true;
       alert("已切换工作目录。已有会话会保留上下文，新任务使用该目录。");
     } catch (err) {
       alert(err.message);
     }
   });
+
+  if (el.modelSelect) {
+    el.modelSelect.addEventListener("change", async () => {
+      let model = el.modelSelect.value;
+      if (model === "__custom__") {
+        const typed = window.prompt("输入模型名", (state.status && state.status.model) || "");
+        if (!typed || !typed.trim()) {
+          fillModelSelect(state.status && state.status.model);
+          return;
+        }
+        model = typed.trim();
+      }
+      try {
+        await api("/v1/settings", {
+          method: "PATCH",
+          body: JSON.stringify({ model }),
+        });
+        await refreshStatus();
+      } catch (err) {
+        alert(err.message);
+        fillModelSelect(state.status && state.status.model);
+      }
+    });
+  }
 
   el.btnConnection.addEventListener("click", async () => {
     try {
@@ -507,6 +803,23 @@
       alert(err.message);
     }
   });
+
+  if (el.btnToggleSidebar) {
+    el.btnToggleSidebar.addEventListener("click", () => {
+      document.body.classList.toggle("sidebar-collapsed");
+    });
+  }
+  function setReviewOpen(open) {
+    document.body.classList.toggle("review-closed", !open);
+  }
+  if (el.btnToggleReview) {
+    el.btnToggleReview.addEventListener("click", () => {
+      setReviewOpen(document.body.classList.contains("review-closed"));
+    });
+  }
+  if (el.btnCloseReview) {
+    el.btnCloseReview.addEventListener("click", () => setReviewOpen(false));
+  }
 
   async function resolveApproval(allow) {
     if (!state.pendingApprovalId) return;
