@@ -1,11 +1,11 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   一键构建灵枢 Windows 桌面端：PyInstaller onedir + 便携 zip +（可选）Inno Setup 安装包。
 
 .DESCRIPTION
   在仓库根目录执行：
-    powershell -ExecutionPolicy Bypass -File packaging\windows\build_windows.ps1
+    pwsh -NoProfile -File packaging\windows\build_windows.ps1
 
   产物：
     dist\Lingshu\Lingshu.exe

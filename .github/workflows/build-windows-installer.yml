@@ -80,7 +80,7 @@ jobs:
           if (-not $iscc) {
             choco install innosetup -y --no-progress
           }
-          powershell -ExecutionPolicy Bypass -File packaging\windows\build_windows.ps1 `
+          pwsh -NoProfile -File packaging\windows\build_windows.ps1 `
             -Version "${{ steps.ver.outputs.version }}" `
             -SkipInstallDeps
 

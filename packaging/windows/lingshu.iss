@@ -1,4 +1,4 @@
-; 灵枢 Windows 安装包（Inno Setup 6）
+﻿; 灵枢 Windows 安装包（Inno Setup 6）
 ; 用法示例：
 ;   ISCC.exe /DMyAppVersion=0.5.0 packaging\windows\lingshu.iss
 ;
