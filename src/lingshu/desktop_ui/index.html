@@ -9,20 +9,85 @@
 </head>
 <body>
   <div id="app">
+    <header class="app-menubar" id="app-menubar">
+      <div class="menubar-left">
+        <button type="button" class="icon-btn menubar-icon" id="btn-toggle-sidebar" title="显示/隐藏左侧栏" aria-label="显示/隐藏左侧栏">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M6.2 2.2v11.6" stroke="currentColor" fill="none" stroke-width="1.6"/></svg>
+        </button>
+        <button type="button" class="icon-btn menubar-icon" id="btn-nav-back" title="后退" aria-label="后退" disabled>
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 3.2 5.2 8l4.6 4.8" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="icon-btn menubar-icon" id="btn-nav-forward" title="前进" aria-label="前进" disabled>
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 3.2 10.8 8 6.2 12.8" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="menubar-menus">
+          <div class="menu-root" data-menu="file">
+            <button type="button" class="menu-trigger" id="menu-file">文件</button>
+            <div class="menu-dropdown" id="menu-file-dd" hidden>
+              <button type="button" data-action="new-chat">新聊天<span class="menu-accel">Ctrl+N</span></button>
+              <button type="button" data-action="switch-workdir">切换工作目录…</button>
+              <button type="button" data-action="open-files">打开工作区文件</button>
+              <div class="menu-sep"></div>
+              <button type="button" data-action="phone-pair">手机遥控配对</button>
+              <button type="button" data-action="refresh-workspace">刷新工作区</button>
+            </div>
+          </div>
+          <div class="menu-root" data-menu="edit">
+            <button type="button" class="menu-trigger" id="menu-edit">编辑</button>
+            <div class="menu-dropdown" id="menu-edit-dd" hidden>
+              <button type="button" data-action="copy-last-reply">复制最新回复</button>
+              <button type="button" data-action="search-threads">搜索会话</button>
+              <button type="button" data-action="clear-input">清空输入框</button>
+              <div class="menu-sep"></div>
+              <button type="button" data-action="interrupt">中断当前任务</button>
+            </div>
+          </div>
+          <div class="menu-root" data-menu="view">
+            <button type="button" class="menu-trigger" id="menu-view">视图</button>
+            <div class="menu-dropdown" id="menu-view-dd" hidden>
+              <button type="button" data-action="toggle-sidebar">显示/隐藏左侧栏</button>
+              <button type="button" data-action="toggle-review">显示/隐藏右侧工作台</button>
+              <button type="button" data-action="open-review">打开代码审查</button>
+              <button type="button" data-action="open-terminal">打开终端</button>
+              <div class="menu-sep"></div>
+              <button type="button" data-action="toggle-theme">切换深浅色主题</button>
+            </div>
+          </div>
+          <div class="menu-root" data-menu="help">
+            <button type="button" class="menu-trigger" id="menu-help">帮助</button>
+            <div class="menu-dropdown" id="menu-help-dd" hidden>
+              <button type="button" data-action="help-plugins">已启用工具与插件</button>
+              <button type="button" data-action="help-status">工作区与连接信息</button>
+              <button type="button" data-action="help-shortcuts">快捷键说明</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="app-shell" id="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-top">
-        <button type="button" class="brand-btn" id="btn-brand" title="灵枢">
-          <span class="brand-mark">灵枢</span><span class="brand-caret">⌄</span>
-        </button>
+        <div class="brand-wrap">
+          <button type="button" class="brand-btn" id="btn-brand" title="灵枢" aria-haspopup="true" aria-expanded="false">
+            <span class="brand-mark">灵枢</span><span class="brand-caret">⌄</span>
+          </button>
+          <div class="brand-menu" id="brand-menu" hidden>
+            <div class="brand-menu-head muted" id="brand-workdir">工作目录</div>
+            <div class="brand-menu-label">最近项目</div>
+            <div id="brand-project-list" class="brand-project-list"></div>
+            <div class="menu-sep"></div>
+            <button type="button" data-action="switch-workdir">切换/添加工作目录</button>
+            <button type="button" data-action="phone-pair">手机遥控</button>
+            <button type="button" data-action="toggle-theme">切换深浅色主题</button>
+          </div>
+        </div>
         <div class="sidebar-top-actions">
           <button type="button" class="icon-btn" id="btn-notify" title="待审批" aria-label="待审批">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a3.4 3.4 0 0 0-3.4 3.4v1.6c0 .7-.2 1.4-.6 2L3.2 10h9.6l-.8-1.2c-.4-.6-.6-1.3-.6-2V5.2A3.4 3.4 0 0 0 8 1.8Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M6.4 12.2a1.6 1.6 0 0 0 3.2 0" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg>
           </button>
           <button type="button" class="icon-btn" id="btn-search" title="搜索" aria-label="搜索">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M10.2 10.2 13.5 13.5" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg>
-          </button>
-          <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="折叠侧栏" aria-label="折叠侧栏">
-            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M6.2 2.2v11.6" stroke="currentColor" fill="none" stroke-width="1.6"/></svg>
           </button>
         </div>
       </div>
@@ -222,7 +287,18 @@
         <div class="plugins-panel" id="plugins-panel"></div>
       </div>
     </aside>
+    </div>
   </div>
+
+  <dialog id="help-dialog">
+    <form method="dialog" class="dialog-card">
+      <h2 id="help-title">帮助</h2>
+      <div id="help-body" class="help-body"></div>
+      <menu>
+        <button type="submit" class="btn primary" value="ok">关闭</button>
+      </menu>
+    </form>
+  </dialog>
 
   <dialog id="connection-dialog">
     <form method="dialog" class="dialog-card">

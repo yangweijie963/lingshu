@@ -30,6 +30,10 @@
     filesPath: "",
     termHistory: [],
     termHistIdx: -1,
+    navHistory: [],
+    navIndex: -1,
+    navSilent: false,
+    openMenu: null,
     builtinTools: [
       "run_shell",
       "git_status",
@@ -92,6 +96,13 @@
     btnToggleSidebar: document.getElementById("btn-toggle-sidebar"),
     btnToggleReview: document.getElementById("btn-toggle-review"),
     btnCloseReview: document.getElementById("btn-close-review"),
+    btnNavBack: document.getElementById("btn-nav-back"),
+    btnNavForward: document.getElementById("btn-nav-forward"),
+    btnBrand: document.getElementById("btn-brand"),
+    brandMenu: document.getElementById("brand-menu"),
+    brandWorkdir: document.getElementById("brand-workdir"),
+    brandProjectList: document.getElementById("brand-project-list"),
+    brandWrap: document.querySelector(".brand-wrap"),
     reviewSummary: document.getElementById("review-summary"),
     diffViewStats: document.getElementById("diff-view-stats"),
     modelSelect: document.getElementById("model-select"),
@@ -129,6 +140,9 @@
     libraryList: document.getElementById("library-list"),
     pluginsPanel: document.getElementById("plugins-panel"),
     sidechatInput: document.getElementById("sidechat-input"),
+    helpDialog: document.getElementById("help-dialog"),
+    helpTitle: document.getElementById("help-title"),
+    helpBody: document.getElementById("help-body"),
   };
 
   const KIND_LABEL = {
@@ -1272,6 +1286,45 @@
     }
   }
 
+  function updateNavButtons() {
+    if (el.btnNavBack) el.btnNavBack.disabled = state.navIndex <= 0;
+    if (el.btnNavForward) {
+      el.btnNavForward.disabled = state.navIndex < 0 || state.navIndex >= state.navHistory.length - 1;
+    }
+  }
+
+  function pushNavHistory(entry) {
+    if (state.navSilent) return;
+    const cur = state.navHistory[state.navIndex];
+    if (state.navIndex >= 0 && cur === entry) {
+      updateNavButtons();
+      return;
+    }
+    state.navHistory = state.navHistory.slice(0, state.navIndex + 1);
+    state.navHistory.push(entry);
+    if (state.navHistory.length > 80) {
+      state.navHistory = state.navHistory.slice(-80);
+    }
+    state.navIndex = state.navHistory.length - 1;
+    updateNavButtons();
+  }
+
+  async function goNavHistory(delta) {
+    const next = state.navIndex + delta;
+    if (next < 0 || next >= state.navHistory.length) return;
+    state.navIndex = next;
+    updateNavButtons();
+    const entry = state.navHistory[state.navIndex];
+    state.navSilent = true;
+    try {
+      if (entry) await selectThread(entry);
+      else clearChatView();
+    } finally {
+      state.navSilent = false;
+      updateNavButtons();
+    }
+  }
+
   function clearChatView() {
     state.threadId = null;
     state.lastEventId = 0;
@@ -1289,6 +1342,7 @@
     setThreadStatus("");
     updateEmptyState();
     renderThreads(state.threadsCache);
+    pushNavHistory(null);
   }
 
   async function selectThread(id) {
@@ -1321,6 +1375,199 @@
     updateEmptyState();
     await refreshDiff();
     startPolling();
+    pushNavHistory(id);
+  }
+
+  function closeAllMenus() {
+    state.openMenu = null;
+    document.querySelectorAll(".menu-root.open").forEach((n) => n.classList.remove("open"));
+    document.querySelectorAll(".menu-dropdown").forEach((n) => {
+      n.hidden = true;
+    });
+    if (el.brandMenu) el.brandMenu.hidden = true;
+    if (el.brandWrap) el.brandWrap.classList.remove("open");
+    if (el.btnBrand) el.btnBrand.setAttribute("aria-expanded", "false");
+    if (el.moreMenu) el.moreMenu.hidden = true;
+  }
+
+  function openMenu(name) {
+    closeAllMenus();
+    const root = document.querySelector(`.menu-root[data-menu="${name}"]`);
+    const dd = root && root.querySelector(".menu-dropdown");
+    if (!root || !dd) return;
+    state.openMenu = name;
+    root.classList.add("open");
+    dd.hidden = false;
+  }
+
+  function renderBrandProjects() {
+    if (!el.brandProjectList) return;
+    el.brandProjectList.innerHTML = "";
+    const list = (state.projectsCache || []).slice(0, 8);
+    if (!list.length) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.style.padding = "6px 10px";
+      empty.textContent = "暂无最近项目";
+      el.brandProjectList.appendChild(empty);
+      return;
+    }
+    for (const p of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.title = p.path;
+      btn.appendChild(iconEl("folder"));
+      const name = document.createElement("span");
+      name.className = "project-name";
+      name.textContent = p.name || projectNameFromPath(p.path);
+      btn.appendChild(name);
+      if (p.current) {
+        const mark = document.createElement("span");
+        mark.className = "muted";
+        mark.textContent = "当前";
+        btn.appendChild(mark);
+      }
+      btn.addEventListener("click", () => {
+        closeAllMenus();
+        switchProject(p.path);
+      });
+      el.brandProjectList.appendChild(btn);
+    }
+  }
+
+  function openBrandMenu() {
+    closeAllMenus();
+    if (!el.brandMenu) return;
+    if (el.brandWorkdir) {
+      el.brandWorkdir.textContent = (state.status && state.status.workdir) || "未设置工作目录";
+    }
+    renderBrandProjects();
+    el.brandMenu.hidden = false;
+    if (el.brandWrap) el.brandWrap.classList.add("open");
+    if (el.btnBrand) el.btnBrand.setAttribute("aria-expanded", "true");
+  }
+
+  function showHelp(title, body) {
+    if (!el.helpDialog) {
+      alert(`${title}\n\n${body}`);
+      return;
+    }
+    if (el.helpTitle) el.helpTitle.textContent = title;
+    if (el.helpBody) el.helpBody.textContent = body;
+    if (!el.helpDialog.open) el.helpDialog.showModal();
+  }
+
+  function focusSidebarSearch() {
+    setSidebarCollapsed(false);
+    if (el.sidebarSearch) el.sidebarSearch.hidden = false;
+    if (el.searchInput) {
+      el.searchInput.focus();
+      el.searchInput.select();
+    }
+  }
+
+  function copyLatestReply() {
+    const nodes = el.chatLog.querySelectorAll(".msg.assistant .md-body, .msg.assistant .bubble");
+    const last = nodes[nodes.length - 1];
+    const text = last ? last.innerText || last.textContent || "" : "";
+    if (!text.trim()) {
+      alert("暂无助手回复可复制");
+      return;
+    }
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(
+        () => {},
+        () => alert("复制失败")
+      );
+    } else {
+      alert("当前环境不支持剪贴板");
+    }
+  }
+
+  function runMenuAction(action) {
+    closeAllMenus();
+    switch (action) {
+      case "new-chat":
+        clearChatView();
+        el.chatInput.focus();
+        break;
+      case "switch-workdir":
+        setSidebarCollapsed(false);
+        if (el.workdirEditor) {
+          el.workdirEditor.hidden = false;
+          el.workdirInput.focus();
+        }
+        break;
+      case "open-files":
+        openTab("files", "文件");
+        loadFiles(state.filesPath).catch((err) => alert(err.message));
+        break;
+      case "phone-pair":
+        onConnectionClick();
+        break;
+      case "refresh-workspace":
+        Promise.all([refreshStatus(), refreshProjects(), refreshDiff(), refreshThreads()]).catch(
+          (err) => alert(err.message)
+        );
+        break;
+      case "copy-last-reply":
+        copyLatestReply();
+        break;
+      case "search-threads":
+        focusSidebarSearch();
+        break;
+      case "clear-input":
+        el.chatInput.value = "";
+        autosizeInput();
+        el.chatInput.focus();
+        break;
+      case "interrupt":
+        if (!state.threadId || state.threadStatus !== "running") {
+          alert("当前没有正在运行的任务");
+          break;
+        }
+        interruptThread().catch((err) => alert(err.message));
+        break;
+      case "toggle-sidebar":
+        setSidebarCollapsed(!el.app.classList.contains("sidebar-collapsed"));
+        break;
+      case "toggle-review":
+        setReviewCollapsed(!el.app.classList.contains("review-collapsed"));
+        break;
+      case "open-review":
+        openTab("review", "代码审查");
+        break;
+      case "open-terminal":
+        openTab("terminal", "终端");
+        if (el.terminalInput) el.terminalInput.focus();
+        break;
+      case "toggle-theme":
+        toggleTheme();
+        break;
+      case "help-plugins":
+        openTab("plugins", "插件");
+        showHelp(
+          "已启用工具与插件",
+          `内置工具：\n- ${state.builtinTools.join("\n- ")}\n\n手机遥控：已连接 ${(state.status && state.status.device_count) || 0} 台设备。`
+        );
+        break;
+      case "help-status": {
+        const s = state.status || {};
+        showHelp(
+          "工作区与连接信息",
+          `工作目录：${s.workdir || "—"}\n模型：${s.model || "—"}${s.mock ? "（mock）" : ""}\nAPI Key：${s.has_api_key ? "已配置" : "未配置"}\n手机设备：${s.device_count || 0} 台\n自动批准：${s.auto_approve ? "开" : "关"}`
+        );
+        break;
+      }
+      case "help-shortcuts":
+        showHelp(
+          "快捷键说明",
+          "Ctrl+N    新聊天\nEsc       关闭菜单 / 对话框\nEnter     发送消息（输入框）\nShift+Enter  换行\n↑ / ↓     终端命令历史\n\n顶部菜单：文件 / 编辑 / 视图 / 帮助\n左上角 < > 可在会话访问历史中后退 / 前进。"
+        );
+        break;
+      default:
+        break;
+    }
   }
 
   function handleEvent(event, { initial = false } = {}) {
@@ -1672,11 +1919,74 @@
     });
   }
 
-  document.addEventListener("click", (ev) => {
-    if (!el.moreMenu || el.moreMenu.hidden) return;
-    if (ev.target.closest("#more-menu") || ev.target.closest("#btn-nav-more")) return;
-    el.moreMenu.hidden = true;
+  if (el.btnNavBack) {
+    el.btnNavBack.addEventListener("click", () => {
+      goNavHistory(-1).catch((err) => alert(err.message));
+    });
+  }
+  if (el.btnNavForward) {
+    el.btnNavForward.addEventListener("click", () => {
+      goNavHistory(1).catch((err) => alert(err.message));
+    });
+  }
+
+  if (el.btnBrand) {
+    el.btnBrand.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (el.brandMenu && !el.brandMenu.hidden) closeAllMenus();
+      else openBrandMenu();
+    });
+  }
+  if (el.brandMenu) {
+    el.brandMenu.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-action]");
+      if (!btn) return;
+      runMenuAction(btn.getAttribute("data-action"));
+    });
+  }
+
+  document.querySelectorAll(".menu-root").forEach((root) => {
+    const name = root.getAttribute("data-menu");
+    const trigger = root.querySelector(".menu-trigger");
+    const dd = root.querySelector(".menu-dropdown");
+    if (!trigger || !dd || !name) return;
+    trigger.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (state.openMenu === name) closeAllMenus();
+      else openMenu(name);
+    });
+    trigger.addEventListener("mouseenter", () => {
+      if (state.openMenu && state.openMenu !== name) openMenu(name);
+    });
+    dd.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-action]");
+      if (!btn) return;
+      runMenuAction(btn.getAttribute("data-action"));
+    });
   });
+
+  document.addEventListener("click", (ev) => {
+    if (ev.target.closest(".menu-root") || ev.target.closest(".brand-wrap")) return;
+    if (ev.target.closest("#more-menu") || ev.target.closest("#btn-nav-more")) return;
+    closeAllMenus();
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      closeAllMenus();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && (ev.key === "n" || ev.key === "N")) {
+      const tag = (ev.target && ev.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        // 仍允许全局新聊天
+      }
+      ev.preventDefault();
+      runMenuAction("new-chat");
+    }
+  });
+
+  updateNavButtons();
 
   if (el.btnComposerPlus) {
     el.btnComposerPlus.addEventListener("click", async () => {
@@ -1798,7 +2108,7 @@
     });
   }
 
-  // init theme / layout (default light; review expanded)
+  // init theme / layout (default light; review expanded)；菜单默认全部收起
   try {
     applyTheme(localStorage.getItem(THEME_KEY) || "light");
     setSidebarCollapsed(localStorage.getItem(SIDEBAR_KEY) === "1");
@@ -1808,6 +2118,7 @@
     applyTheme("light");
     setReviewCollapsed(false);
   }
+  closeAllMenus();
 
   bootstrap().catch((err) => {
     if (el.topMeta) el.topMeta.textContent = `启动失败：${err.message}`;
