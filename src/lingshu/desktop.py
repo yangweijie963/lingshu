@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lingshu.hub import local_ipv4
 
 if TYPE_CHECKING:
     from lingshu.hub import LingshuHub
+
+# 保留 Win32 HICON 句柄，避免被 GC 后任务栏图标回退
+_ICON_HANDLE_KEEPALIVE: list[Any] = []
+
+APP_USER_MODEL_ID = "Lingshu.Desktop"
 
 
 class DesktopWindowError(RuntimeError):
@@ -43,6 +50,271 @@ def _wait_http_ready(port: int, *, timeout: float = 5.0) -> None:
     raise TimeoutError(f"本地服务未在 {timeout:.1f}s 内就绪（端口 {port}）")
 
 
+def _resolve_desktop_icon_path() -> Path | None:
+    """按优先级解析存在的 ``lingshu.ico``。
+
+    1. ``LINGSHU_ICON_PATH``
+    2. ``cwd/lingshu.ico``（用户安装目录常见）
+    3. 仓库根目录 ``lingshu.ico``
+    4. 包内 ``desktop_ui/lingshu.ico``（兜底）
+    """
+    candidates: list[Path] = []
+    env = (os.environ.get("LINGSHU_ICON_PATH") or "").strip()
+    if env:
+        candidates.append(Path(env).expanduser())
+    candidates.append(Path.cwd() / "lingshu.ico")
+    # src/lingshu/desktop.py → parents[2] == 仓库根
+    candidates.append(Path(__file__).resolve().parents[2] / "lingshu.ico")
+    candidates.append(Path(__file__).resolve().parent / "desktop_ui" / "lingshu.ico")
+
+    seen: set[str] = set()
+    for path in candidates:
+        try:
+            resolved = path.expanduser().resolve()
+        except OSError:
+            continue
+        key = str(resolved).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if resolved.is_file():
+            return resolved
+    return None
+
+
+def _set_windows_app_user_model_id(app_id: str = APP_USER_MODEL_ID) -> bool:
+    """设置独立 AppUserModelID，避免任务栏归类到 pythonw.exe。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        shell32 = ctypes.windll.shell32  # type: ignore[attr-defined]
+        shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [ctypes.c_wchar_p]
+        shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.HRESULT
+        hr = shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+        return int(hr) == 0
+    except Exception:
+        return False
+
+
+def _configure_win32_pointer_apis() -> Any:
+    """配置 user32 关键 API 的 64 位安全 ctypes 签名。"""
+    import ctypes
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    HWND = ctypes.c_void_p
+    HANDLE = ctypes.c_void_p
+    WPARAM = ctypes.c_size_t
+    LPARAM = ctypes.c_ssize_t
+    LONG_PTR = ctypes.c_ssize_t
+    BOOL = ctypes.c_int
+    UINT = ctypes.c_uint
+    INT = ctypes.c_int
+
+    user32.LoadImageW.argtypes = [
+        HANDLE,
+        ctypes.c_wchar_p,
+        UINT,
+        INT,
+        INT,
+        UINT,
+    ]
+    user32.LoadImageW.restype = HANDLE
+
+    user32.SendMessageW.argtypes = [HWND, UINT, WPARAM, LPARAM]
+    user32.SendMessageW.restype = LPARAM
+
+    # SetClassLongPtrW：64 位必须用 Ptr 版本，避免句柄截断
+    if hasattr(user32, "SetClassLongPtrW"):
+        user32.SetClassLongPtrW.argtypes = [HWND, INT, LONG_PTR]
+        user32.SetClassLongPtrW.restype = LONG_PTR
+    else:
+        # 极旧 32 位回退
+        user32.SetClassLongW.argtypes = [HWND, INT, ctypes.c_long]
+        user32.SetClassLongW.restype = ctypes.c_long
+
+    user32.GetSystemMetrics.argtypes = [INT]
+    user32.GetSystemMetrics.restype = INT
+
+    user32.IsWindowVisible.argtypes = [HWND]
+    user32.IsWindowVisible.restype = BOOL
+
+    user32.GetWindow.argtypes = [HWND, UINT]
+    user32.GetWindow.restype = HWND
+
+    user32.GetWindowThreadProcessId.argtypes = [HWND, ctypes.POINTER(ctypes.c_ulong)]
+    user32.GetWindowThreadProcessId.restype = ctypes.c_ulong
+
+    user32.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(BOOL, HWND, LPARAM), LPARAM]
+    user32.EnumWindows.restype = BOOL
+
+    return user32
+
+
+def _find_current_process_hwnd(*, pid: int | None = None) -> int | None:
+    """查找当前进程的可见顶层窗口 HWND。"""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        user32 = _configure_win32_pointer_apis()
+        target_pid = int(pid if pid is not None else os.getpid())
+        found: list[int] = []
+        GW_OWNER = 4
+
+        @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_ssize_t)
+        def _enum(hwnd, _lparam):  # noqa: ANN001
+            if not user32.IsWindowVisible(hwnd):
+                return 1
+            proc = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(proc))
+            if int(proc.value) != target_pid:
+                return 1
+            # 只要无 owner 的顶层窗
+            owner = user32.GetWindow(hwnd, GW_OWNER)
+            if owner:
+                return 1
+            found.append(int(hwnd))
+            return 1
+
+        user32.EnumWindows(_enum, 0)
+        return found[0] if found else None
+    except Exception:
+        return None
+
+
+def _load_icon_handle(user32: Any, ico_path: Path, width: int, height: int) -> Any:
+    import ctypes
+
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x0010
+    handle = user32.LoadImageW(
+        None,
+        str(ico_path),
+        IMAGE_ICON,
+        int(width),
+        int(height),
+        LR_LOADFROMFILE,
+    )
+    return handle
+
+
+def _handle_as_int(handle: Any) -> int:
+    """把 ctypes HANDLE / int 统一成整数指针值。"""
+    if handle is None:
+        return 0
+    if isinstance(handle, int):
+        return handle
+    try:
+        import ctypes
+
+        return int(ctypes.cast(handle, ctypes.c_void_p).value or 0)
+    except Exception:
+        try:
+            return int(handle)
+        except Exception:
+            return 0
+
+
+def _apply_hwnd_icons(hwnd: int, ico_path: Path, *, keep: list[Any] | None = None) -> bool:
+    """给 HWND 设置大小图标，并刷新窗口类图标（任务栏 / Alt+Tab）。"""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    path = Path(ico_path)
+    if not path.is_file():
+        return False
+    try:
+        import ctypes
+
+        user32 = _configure_win32_pointer_apis()
+        SM_CXICON, SM_CYICON = 11, 12
+        SM_CXSMICON, SM_CYSMICON = 49, 50
+        WM_SETICON = 0x0080
+        ICON_SMALL, ICON_BIG = 0, 1
+        GCLP_HICON, GCLP_HICONSM = -14, -34
+
+        cx = int(user32.GetSystemMetrics(SM_CXICON) or 32)
+        cy = int(user32.GetSystemMetrics(SM_CYICON) or 32)
+        cx_sm = int(user32.GetSystemMetrics(SM_CXSMICON) or 16)
+        cy_sm = int(user32.GetSystemMetrics(SM_CYSMICON) or 16)
+
+        h_big = _load_icon_handle(user32, path, cx, cy)
+        h_small = _load_icon_handle(user32, path, cx_sm, cy_sm)
+        big_i = _handle_as_int(h_big)
+        small_i = _handle_as_int(h_small)
+        if not big_i and not small_i:
+            return False
+
+        bucket = keep if keep is not None else _ICON_HANDLE_KEEPALIVE
+        hwnd_p = ctypes.c_void_p(int(hwnd))
+        if big_i:
+            bucket.append(h_big)
+            user32.SendMessageW(hwnd_p, WM_SETICON, ICON_BIG, big_i)
+        if small_i:
+            bucket.append(h_small)
+            user32.SendMessageW(hwnd_p, WM_SETICON, ICON_SMALL, small_i)
+
+        set_ptr = getattr(user32, "SetClassLongPtrW", None)
+        if set_ptr is not None:
+            if big_i:
+                set_ptr(hwnd_p, GCLP_HICON, big_i)
+            if small_i:
+                set_ptr(hwnd_p, GCLP_HICONSM, small_i)
+        else:
+            if big_i:
+                user32.SetClassLongW(hwnd_p, GCLP_HICON, big_i)
+            if small_i:
+                user32.SetClassLongW(hwnd_p, GCLP_HICONSM, small_i)
+        return True
+    except Exception:
+        return False
+
+
+def _try_set_webview_form_icon(window: Any, ico_path: Path) -> bool:
+    """若 WinForms 原生 Form 可用，同步设置 Form.Icon。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        native = getattr(window, "native", None)
+        if native is None:
+            return False
+        # pythonnet / WinForms
+        try:
+            from System.Drawing import Icon as WinIcon  # type: ignore
+        except Exception:
+            return False
+        if not hasattr(native, "Icon"):
+            return False
+        native.Icon = WinIcon(str(ico_path))
+        return True
+    except Exception:
+        return False
+
+
+def apply_windows_desktop_icon(
+    ico_path: Path | None = None,
+    *,
+    hwnd: int | None = None,
+    window: Any = None,
+    keep: list[Any] | None = None,
+) -> bool:
+    """对当前桌面窗口应用图标；非 Windows / 无图标时安全降级为 False。"""
+    if sys.platform != "win32":
+        return False
+    path = Path(ico_path) if ico_path is not None else _resolve_desktop_icon_path()
+    if path is None or not path.is_file():
+        return False
+    target = hwnd if hwnd is not None else _find_current_process_hwnd()
+    ok = False
+    if target:
+        ok = _apply_hwnd_icons(int(target), path, keep=keep)
+    if window is not None:
+        ok = _try_set_webview_form_icon(window, path) or ok
+    return ok
+
+
 def open_desktop_window(url: str) -> str:
     """在当前线程（必须是主线程）打开原生窗口，阻塞直到用户关闭窗口。
 
@@ -61,8 +333,38 @@ def open_desktop_window(url: str) -> str:
             "pywebview 必须在主线程运行；请勿在后台线程调用 open_desktop_window。"
         )
 
-    webview.create_window("灵枢", url, width=1280, height=800)
-    webview.start()
+    # Windows：在创建窗口前设置独立 AppUserModelID，避免任务栏显示 pythonw 图标
+    _set_windows_app_user_model_id()
+    ico_path = _resolve_desktop_icon_path()
+    keep: list[Any] = _ICON_HANDLE_KEEPALIVE
+    applied = {"ok": False}
+
+    window = webview.create_window("灵枢", url, width=1280, height=800)
+
+    def _apply_once() -> None:
+        if applied["ok"] or ico_path is None:
+            return
+        if apply_windows_desktop_icon(ico_path, window=window, keep=keep):
+            applied["ok"] = True
+
+    try:
+        window.events.shown += lambda: _apply_once()
+    except Exception:
+        pass
+
+    def _poll_apply_icon() -> None:
+        # webview.start(func=...) 在 GUI 就绪后于工作线程调用
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not applied["ok"]:
+            _apply_once()
+            if applied["ok"]:
+                break
+            time.sleep(0.1)
+
+    if ico_path is not None and sys.platform == "win32":
+        webview.start(func=_poll_apply_icon)
+    else:
+        webview.start()
     return "webview"
 
 
