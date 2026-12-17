@@ -30,22 +30,30 @@ def _hub(tmp_path: Path) -> LingshuHub:
 
 
 class _ShownEvent:
-    def __iadd__(self, _fn):  # noqa: ANN001
+    def __init__(self) -> None:
+        self.handlers: list = []
+
+    def __iadd__(self, fn):  # noqa: ANN001
+        self.handlers.append(fn)
         return self
+
+    def fire(self) -> None:
+        for fn in list(self.handlers):
+            fn()
 
 
 def test_open_desktop_window_runs_webview_on_calling_thread(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, bool]] = []
+    calls: list[tuple[str, object]] = []
     events = types.SimpleNamespace(shown=_ShownEvent())
 
     def _create(*_a, **_k):
         calls.append(("create", threading.current_thread() is threading.main_thread()))
-        return types.SimpleNamespace(events=events, native=None)
+        return types.SimpleNamespace(events=events)
 
-    def _start(func=None):
+    def _start(*_a, **kwargs):
+        # 严禁 start(func=...) 轮询，否则会引入跨线程死锁风险
+        assert "func" not in kwargs
         calls.append(("start", threading.current_thread() is threading.main_thread()))
-        if func is not None:
-            func()
 
     fake = types.SimpleNamespace(create_window=_create, start=_start)
     monkeypatch.setitem(__import__("sys").modules, "webview", fake)
@@ -53,6 +61,20 @@ def test_open_desktop_window_runs_webview_on_calling_thread(monkeypatch: pytest.
     result = open_desktop_window("http://127.0.0.1:17820/app/")
     assert result == "webview"
     assert calls == [("create", True), ("start", True)]
+
+
+def test_desktop_py_has_no_deadlock_patterns() -> None:
+    src = (Path(__file__).resolve().parents[1] / "src" / "lingshu" / "desktop.py").read_text(
+        encoding="utf-8"
+    )
+    assert "user32.SendMessageW" not in src
+    assert ".SendMessageW(" not in src
+    assert "_try_set_webview_form_icon" not in src
+    assert "native.Icon" not in src
+    assert "System.Drawing" not in src
+    assert "PostMessageW" in src
+    assert "webview.start(func=" not in src
+    assert "webview.start()" in src
 
 
 def test_resolve_desktop_icon_path_priority_and_bundled_ico(
@@ -97,16 +119,21 @@ def test_windows_icon_helpers_call_win32_apis(
     ico = tmp_path / "lingshu.ico"
     ico.write_bytes(b"\x00\x00\x01\x00" + b"\x00" * 16)
 
-    calls: dict[str, list] = {"aumid": [], "load": [], "send": [], "setclass": []}
+    calls: dict[str, list] = {"load": [], "post": [], "setclass": [], "send": []}
 
     class _FakeUser32:
         def LoadImageW(self, *_a, **_k):
             calls["load"].append(_a)
             return 0x1111
 
+        def PostMessageW(self, hwnd, msg, wparam, lparam):
+            calls["post"].append((hwnd, msg, wparam, lparam))
+            return 1
+
         def SendMessageW(self, hwnd, msg, wparam, lparam):
+            # 若被调用即失败：零死锁方案禁止阻塞 SendMessageW
             calls["send"].append((hwnd, msg, wparam, lparam))
-            return 0
+            raise AssertionError("SendMessageW must not be used")
 
         def SetClassLongPtrW(self, hwnd, idx, value):
             calls["setclass"].append((hwnd, idx, value))
@@ -133,23 +160,26 @@ def test_windows_icon_helpers_call_win32_apis(
     ok = desk._apply_hwnd_icons(0xABCDEF, ico, keep=keep)
     assert ok is True
     assert len(calls["load"]) == 2  # big + small
-    assert any(c[2] == 1 for c in calls["send"])  # ICON_BIG
-    assert any(c[2] == 0 for c in calls["send"])  # ICON_SMALL
+    assert calls["send"] == []
+    assert any(c[2] == 1 for c in calls["post"])  # ICON_BIG via PostMessageW
+    assert any(c[2] == 0 for c in calls["post"])  # ICON_SMALL via PostMessageW
     assert len(calls["setclass"]) == 2
     assert keep
 
-    # apply_windows_desktop_icon：显式 hwnd，避免 EnumWindows
+    # apply_windows_desktop_icon：显式 hwnd，避免 EnumWindows；无 window/native 参数
     monkeypatch.setattr(desk, "_apply_hwnd_icons", lambda *a, **k: True)
     assert apply_windows_desktop_icon(ico, hwnd=0xABCDEF, keep=[]) is True
 
 
-def test_open_desktop_window_sets_aumid_before_create_on_windows(
+def test_open_desktop_window_sets_aumid_and_schedules_icon_on_shown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import lingshu.desktop as desk
 
     order: list[str] = []
-    events = types.SimpleNamespace(shown=_ShownEvent())
+    shown = _ShownEvent()
+    events = types.SimpleNamespace(shown=shown)
+    scheduled: list[Path] = []
 
     def _aumid(app_id: str = desk.APP_USER_MODEL_ID) -> bool:
         order.append(f"aumid:{app_id}")
@@ -157,26 +187,35 @@ def test_open_desktop_window_sets_aumid_before_create_on_windows(
 
     def _create(*_a, **_k):
         order.append("create")
-        return types.SimpleNamespace(events=events, native=None)
+        return types.SimpleNamespace(events=events)
 
-    def _start(func=None):
+    def _start(*_a, **kwargs):
+        assert "func" not in kwargs
         order.append("start")
-        if func is not None:
-            order.append("poll")
-            func()
+
+    def _schedule(path: Path) -> None:
+        scheduled.append(path)
+        order.append("schedule")
 
     fake = types.SimpleNamespace(create_window=_create, start=_start)
     monkeypatch.setitem(__import__("sys").modules, "webview", fake)
     monkeypatch.setattr("lingshu.desktop.sys.platform", "win32")
     monkeypatch.setattr(desk, "_set_windows_app_user_model_id", _aumid)
-    monkeypatch.setattr(desk, "_resolve_desktop_icon_path", lambda: Path(__file__))
-    monkeypatch.setattr(desk, "apply_windows_desktop_icon", lambda *a, **k: True)
+    ico = Path(__file__).resolve().parents[1] / "src" / "lingshu" / "desktop_ui" / "lingshu.ico"
+    monkeypatch.setattr(desk, "_resolve_desktop_icon_path", lambda: ico)
+    monkeypatch.setattr(desk, "_schedule_icon_apply", _schedule)
 
     assert open_desktop_window("http://127.0.0.1:9/app/") == "webview"
     assert order[0].startswith("aumid:")
     assert order[1] == "create"
-    assert "start" in order
-    assert "poll" in order
+    assert order[2] == "start"
+    assert "poll" not in order
+    # shown 触发一次后才调度图标线程
+    assert scheduled == []
+    shown.fire()
+    shown.fire()  # 第二次应被防重入忽略
+    assert scheduled == [ico]
+    assert order.count("schedule") == 1
 
 
 def test_open_desktop_window_rejects_non_main_thread(monkeypatch: pytest.MonkeyPatch) -> None:
