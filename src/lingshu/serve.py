@@ -12,9 +12,9 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from lingshu.hub import LingshuHub, PairLockedError, local_ipv4
+from lingshu.resources import get_desktop_ui_dir
 
 _MAX_BODY = 1_000_000
-_DESKTOP_UI_ROOT = Path(__file__).resolve().parent / "desktop_ui"
 _UI_COOKIE = "lingshu_ui"
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -280,8 +280,10 @@ class Handler(BaseHTTPRequestHandler):
         if ".." in rel or rel.startswith("/"):
             self._json(404, {"error": "文件不存在"}, auth=False, cors=False)
             return
-        target = (_DESKTOP_UI_ROOT / rel).resolve()
-        root = _DESKTOP_UI_ROOT.resolve()
+        # 运行时解析：可编辑安装与 PyInstaller 冻结包共用 get_desktop_ui_dir()
+        ui_root = get_desktop_ui_dir()
+        target = (ui_root / rel).resolve()
+        root = ui_root.resolve()
         if not str(target).startswith(str(root)) or not target.is_file():
             self._json(404, {"error": "文件不存在"}, auth=False, cors=False)
             return
