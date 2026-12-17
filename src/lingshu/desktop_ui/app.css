@@ -167,7 +167,25 @@ button { cursor: pointer; }
   text-align: left;
 }
 .nav-item:hover { background: var(--bg-hover); }
-.nav-ico { width: 18px; text-align: center; opacity: 0.85; }
+.nav-ico {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.nav-ico .ico,
+.icon-btn .ico,
+.card-ico .ico,
+.item-ico .ico,
+.launcher-search .ico {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.icon-btn .ico { color: currentColor; }
 .nav-more-wrap { position: relative; }
 .more-menu {
   position: absolute;
@@ -204,15 +222,17 @@ button { cursor: pointer; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 6px;
+  padding: 2px 6px 0;
+  flex-shrink: 0;
 }
 .section-label {
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.02em;
   color: var(--muted);
-  font-weight: 600;
-  padding: 4px 6px;
+  font-weight: 500;
+  padding: 6px 8px 4px;
+  flex-shrink: 0;
+  line-height: 1.3;
 }
 .project-list, .thread-list, .files-list, .diff-file-list {
   list-style: none;
@@ -223,6 +243,15 @@ button { cursor: pointer; }
 }
 .project-list { max-height: 140px; margin-bottom: 4px; }
 .thread-list { flex: 1; }
+.item-ico {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
 
 .project-item, .thread-item, .file-item, .diff-file {
   display: flex;
@@ -747,6 +776,7 @@ button { cursor: pointer; }
   border-radius: 12px;
   padding: 10px 12px;
   margin-bottom: 22px;
+  color: var(--muted);
 }
 .launcher-search input {
   flex: 1;
@@ -779,7 +809,16 @@ button { cursor: pointer; }
 }
 .launcher-card:hover { filter: brightness(0.97); }
 [data-theme="dark"] .launcher-card:hover { filter: brightness(1.08); }
-.card-ico { font-size: 18px; opacity: 0.9; }
+.card-ico {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.card-ico .ico { width: 18px; height: 18px; }
 .launcher-results { margin-top: 16px; }
 .launcher-hit {
   display: block;
@@ -1000,7 +1039,8 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 }
 
 .muted { color: var(--muted); }
-.hidden { display: none !important; }
+/* HTML hidden 属性会被 display:flex/block 覆盖；必须强制隐藏 */
+[hidden], .hidden { display: none !important; }
 
 @media (max-width: 1100px) {
   #app { grid-template-columns: 240px minmax(0, 1fr) 340px; }

@@ -156,6 +156,24 @@
   const MODEL_PRESETS = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4.1"];
   const DOC_EXTS = [".md", ".markdown", ".txt", ".rst", ".adoc"];
 
+  const ICONS = {
+    folder:
+      '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 4.2h3.2l1.2 1.4h6v6.4H2.8V4.2Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+    file:
+      '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.4h5.2L11.8 4.8V13.6H4.2V2.4Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.2 2.4v2.6h2.6" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+    moon:
+      '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.8 2.2A5.8 5.8 0 1 0 13.8 9 4.6 4.6 0 0 1 8.8 2.2Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+    sun:
+      '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.6" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M3.9 12.1l1-1M11.1 4.9l1-1" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  };
+
+  function iconEl(name, className) {
+    const wrap = document.createElement("span");
+    wrap.className = className || "item-ico";
+    wrap.innerHTML = ICONS[name] || ICONS.file;
+    return wrap;
+  }
+
   async function api(path, options = {}) {
     const headers = Object.assign(
       { "Content-Type": "application/json" },
@@ -570,12 +588,10 @@
       btn.type = "button";
       btn.className = "project-item" + (p.current ? " active" : "");
       btn.title = p.path;
-      const ico = document.createElement("span");
-      ico.textContent = "📁";
       const name = document.createElement("span");
       name.className = "project-name";
       name.textContent = p.name || projectNameFromPath(p.path);
-      btn.appendChild(ico);
+      btn.appendChild(iconEl("folder"));
       btn.appendChild(name);
       if (p.current && state.threadsCache.some((t) => t.status === "waiting_approval")) {
         const pill = document.createElement("span");
@@ -844,7 +860,7 @@
       localStorage.setItem(THEME_KEY, t);
     } catch (_) {}
     if (el.btnThemeToggle) {
-      el.btnThemeToggle.textContent = t === "dark" ? "☀" : "◐";
+      el.btnThemeToggle.innerHTML = t === "dark" ? ICONS.sun : ICONS.moon;
       el.btnThemeToggle.title = t === "dark" ? "切换浅色" : "切换深色";
     }
   }
@@ -991,12 +1007,10 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "file-item";
-      const ico = document.createElement("span");
-      ico.textContent = entry.type === "dir" ? "📁" : "📄";
       const name = document.createElement("span");
       name.className = "file-name";
       name.textContent = entry.name;
-      btn.appendChild(ico);
+      btn.appendChild(iconEl(entry.type === "dir" ? "folder" : "file"));
       btn.appendChild(name);
       btn.addEventListener("click", () => {
         if (entry.type === "dir") {
@@ -1057,7 +1071,11 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "file-item";
-      btn.innerHTML = `<span>📄</span><span class="file-name">${escapeHtml(entry.path)}</span>`;
+      const name = document.createElement("span");
+      name.className = "file-name";
+      name.textContent = entry.path;
+      btn.appendChild(iconEl("file"));
+      btn.appendChild(name);
       btn.addEventListener("click", () => {
         openFileTab(entry.path).catch((err) => alert(err.message));
       });
@@ -1157,8 +1175,9 @@
     await refreshDiff();
     updateEmptyState();
     setComposerEnabled(true);
+    // 默认展示「新标签页」启动器（对齐 Codex）；用户再点卡片打开具体页
     if (!state.tabs.length) {
-      openTab("review", "代码审查");
+      showLauncher();
     }
     if (!state.listTimer) {
       state.listTimer = setInterval(() => {
@@ -1175,7 +1194,7 @@
     el.workdirInput.value = s.workdir || "";
     el.workdirLabel.textContent = `工作目录 · ${s.workdir || ""}`;
     if (el.composerProject) {
-      el.composerProject.textContent = `📁 ${name}`;
+      el.composerProject.textContent = name;
       el.composerProject.title = s.workdir || "";
     }
     fillModelSelect(s.model);
