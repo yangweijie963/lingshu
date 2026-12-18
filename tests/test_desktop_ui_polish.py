@@ -64,6 +64,8 @@ def test_model_presets_are_openrouter_free_models() -> None:
         assert f'"{legacy}"' not in block
     assert "fillModelSelect" in js
     assert "__custom__" in js
+    assert "promptCustomModel" in js
+    assert "window.prompt" not in js
     # 当前配置模型（即便不在预设里）仍会被放到列表顶部
     assert "if (cur) options.push(cur)" in js
 

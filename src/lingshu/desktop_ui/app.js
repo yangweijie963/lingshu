@@ -150,6 +150,8 @@
     helpDialog: document.getElementById("help-dialog"),
     helpTitle: document.getElementById("help-title"),
     helpBody: document.getElementById("help-body"),
+    modelCustomDialog: document.getElementById("model-custom-dialog"),
+    modelCustomInput: document.getElementById("model-custom-input"),
   };
 
   const KIND_LABEL = {
@@ -1290,6 +1292,31 @@
     el.modelSelect.value = cur || options[0];
   }
 
+  function promptCustomModel(initial) {
+    return new Promise((resolve) => {
+      const dialog = el.modelCustomDialog;
+      const input = el.modelCustomInput;
+      if (!dialog || !input) {
+        resolve(null);
+        return;
+      }
+      input.value = String(initial || "");
+      const onClose = () => {
+        dialog.removeEventListener("close", onClose);
+        if (dialog.returnValue === "ok") {
+          const typed = String(input.value || "").trim();
+          resolve(typed || null);
+        } else {
+          resolve(null);
+        }
+      };
+      dialog.addEventListener("close", onClose);
+      if (!dialog.open) dialog.showModal();
+      input.focus();
+      input.select();
+    });
+  }
+
   /* ---------- theme / layout ---------- */
 
   function applyTheme(theme) {
@@ -2179,12 +2206,12 @@
     el.modelSelect.addEventListener("change", async () => {
       let model = el.modelSelect.value;
       if (model === "__custom__") {
-        const typed = window.prompt("输入模型名", (state.status && state.status.model) || "");
-        if (!typed || !typed.trim()) {
+        const typed = await promptCustomModel((state.status && state.status.model) || "");
+        if (!typed) {
           fillModelSelect(state.status && state.status.model);
           return;
         }
-        model = typed.trim();
+        model = typed;
       }
       try {
         await api("/v1/settings", {

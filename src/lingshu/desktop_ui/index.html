@@ -321,6 +321,21 @@
     </form>
   </dialog>
 
+  <dialog id="model-custom-dialog">
+    <form method="dialog" class="dialog-card" id="model-custom-form">
+      <h2>自定义模型</h2>
+      <p class="muted">输入要使用的模型名称</p>
+      <label class="dialog-field">
+        <span>模型名</span>
+        <input id="model-custom-input" type="text" autocomplete="off" placeholder="例如 openai/gpt-4o" />
+      </label>
+      <menu>
+        <button type="submit" class="btn ghost" value="cancel">取消</button>
+        <button type="submit" class="btn primary" value="ok">确定</button>
+      </menu>
+    </form>
+  </dialog>
+
   <script src="qrcode.min.js"></script>
   <script src="app.js"></script>
 </body>

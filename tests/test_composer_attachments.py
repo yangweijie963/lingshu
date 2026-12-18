@@ -89,11 +89,11 @@ def test_ui_has_popover_and_no_prompt_on_plus() -> None:
     assert "composer-plus-menu" in css
     assert "composer-attachments" in css
 
-    # + 按钮处理器不得再用 window.prompt
-    plus_idx = js.index("btnComposerPlus.addEventListener")
-    # 取附近一段（到下一个顶层 if 或文件末尾）
-    chunk = js[plus_idx : plus_idx + 800]
-    assert "window.prompt" not in chunk
+    # 桌面 WebView 不得使用原生 prompt / confirm（含自定义模型）
+    assert "window.prompt" not in js
+    assert "window.confirm" not in js
+    assert "promptCustomModel" in js
+    assert 'id="model-custom-dialog"' in html
     assert "openComposerPlusMenu" in js
     assert "closeComposerPlusMenu" in js
     assert "pickFilesAndFolders" in js
