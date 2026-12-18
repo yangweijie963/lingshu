@@ -1157,14 +1157,15 @@
     activateTab(next.id);
   }
 
-  function showLauncher() {
+  function showLauncher({ focusSearch = false } = {}) {
     setReviewCollapsed(false);
     state.activeTabId = null;
     hideAllPages();
     const launcher = pageEl("launcher");
     if (launcher) launcher.hidden = false;
     renderTabs();
-    if (el.launcherSearch) el.launcherSearch.focus();
+    // 仅在用户主动点「+」新标签时聚焦搜索框；启动时勿抢走 #chat-input 焦点
+    if (focusSearch && el.launcherSearch) el.launcherSearch.focus();
   }
 
   /* ---------- files / library / terminal ---------- */
@@ -1350,9 +1351,11 @@
     updateEmptyState();
     setComposerEnabled(true);
     // 默认展示「新标签页」启动器（对齐 Codex）；用户再点卡片打开具体页
+    // 启动时不聚焦 launcher 搜索框，避免抢走聊天输入焦点
     if (!state.tabs.length) {
-      showLauncher();
+      showLauncher({ focusSearch: false });
     }
+    if (el.chatInput) el.chatInput.focus();
     if (!state.listTimer) {
       state.listTimer = setInterval(() => {
         refreshThreads().catch(() => {});
@@ -2173,7 +2176,9 @@
     });
   }
 
-  if (el.btnNewTab) el.btnNewTab.addEventListener("click", showLauncher);
+  if (el.btnNewTab) {
+    el.btnNewTab.addEventListener("click", () => showLauncher({ focusSearch: true }));
+  }
 
   document.querySelectorAll(".launcher-card").forEach((card) => {
     card.addEventListener("click", () => {
@@ -2289,6 +2294,13 @@
   closeAllMenus();
 
   bootstrap().catch((err) => {
-    if (el.topMeta) el.topMeta.textContent = `启动失败：${err.message}`;
+    const msg = `启动失败：${err.message}`;
+    if (el.topMeta) el.topMeta.textContent = msg;
+    // 同时在聊天输入区给出可见提示，避免用户只盯着输入框时看不到顶栏错误
+    if (el.composerHint) el.composerHint.textContent = msg;
+    if (el.chatInput) {
+      el.chatInput.placeholder = msg;
+      el.chatInput.disabled = true;
+    }
   });
 })();

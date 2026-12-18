@@ -22,6 +22,7 @@ hiddenimports = sorted(
     set(
         collect_submodules("lingshu")
         + collect_submodules("webview")
+        + collect_submodules("truststore")
         + [
             "clr",
             "pythonnet",
@@ -29,6 +30,7 @@ hiddenimports = sorted(
             "webview.platforms.winforms",
             "bottle",
             "proxy_tools",
+            "truststore",
         ]
     )
 )

@@ -10,6 +10,12 @@ from typing import Any, Protocol
 import httpx
 
 from lingshu.config import Settings
+from lingshu.ssl_trust import httpx_verify_arg
+
+_SSL_HINT = (
+    "HTTPS 证书校验失败。若使用公司代理（HTTP_PROXY/HTTPS_PROXY）做 SSL 检查，"
+    "请确认企业根证书已安装到系统信任库；灵枢会优先使用操作系统证书。"
+)
 
 
 class LLMError(Exception):
@@ -38,12 +44,25 @@ class LLMClient(Protocol):
     ) -> ChatResult: ...
 
 
+def _looks_like_ssl_error(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    markers = (
+        "certificate_verify_failed",
+        "ssl:",
+        "sslcertverificationerror",
+        "certificate verify failed",
+        "self-signed certificate",
+    )
+    return any(m in text for m in markers)
+
+
 class OpenAICompatClient:
     """OpenAI 兼容接口客户端（官方 / Azure 反代 / Ollama / vLLM 等）。"""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.client = httpx.Client(timeout=120.0)
+        # httpx 0.27+ 支持把 ssl.SSLContext 传给 verify=；优先 OS 信任库
+        self.client = httpx.Client(timeout=120.0, verify=httpx_verify_arg())
 
     def chat(
         self,
@@ -113,6 +132,8 @@ class OpenAICompatClient:
                                     tool_calls_data[idx]["arguments"] += func["arguments"]
 
         except httpx.HTTPError as exc:
+            if _looks_like_ssl_error(exc):
+                raise LLMError(f"{_SSL_HINT} 原始错误: {exc}") from exc
             raise LLMError(f"请求失败: {exc}") from exc
 
         content = "".join(content_chunks)

@@ -1,6 +1,6 @@
 [project]
 name = "lingshu"
-version = "0.5.1"
+version = "0.5.2"
 description = "灵枢 — 中文优先的 AI 编程助手（电脑端桌面 App + 安卓同伴）"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,6 +12,7 @@ dependencies = [
     "rich>=13.7.0",
     "httpx>=0.27.0",
     "pydantic>=2.7.0",
+    "truststore>=0.10",
 ]
 
 [project.optional-dependencies]
