@@ -1078,6 +1078,13 @@
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "thread-item thread-main" + (t.id === state.threadId ? " active" : "");
+    if (t.unread) {
+      const dot = document.createElement("span");
+      dot.className = "thread-unread-dot";
+      dot.title = "未读";
+      dot.setAttribute("aria-label", "未读");
+      btn.appendChild(dot);
+    }
     const title = document.createElement("span");
     title.className = "thread-title";
     title.textContent = t.title || "会话";
@@ -1222,18 +1229,25 @@
   function updateSendButton() {
     const running =
       state.threadStatus === "running" || state.threadStatus === "waiting_approval";
-    if (running) {
+    const hasPayload = hasPendingPayload();
+    if (running && !hasPayload) {
       el.btnSend.disabled = false;
       el.btnSend.classList.add("stop");
       el.btnSend.textContent = "■";
       el.btnSend.title = "停止";
       el.btnSend.type = "button";
+    } else if (running && hasPayload) {
+      el.btnSend.disabled = false;
+      el.btnSend.classList.remove("stop");
+      el.btnSend.textContent = "↑";
+      el.btnSend.title = "加入队列";
+      el.btnSend.type = "submit";
     } else {
       el.btnSend.classList.remove("stop");
       el.btnSend.textContent = "↑";
       el.btnSend.title = "发送";
       el.btnSend.type = "submit";
-      el.btnSend.disabled = el.chatInput.disabled || !hasPendingPayload();
+      el.btnSend.disabled = el.chatInput.disabled || !hasPayload;
     }
   }
 
@@ -1467,17 +1481,106 @@
     updateEmptyState();
   }
 
-  function renderDiffLines(text) {
-    el.diffViewBody.innerHTML = "";
-    const lines = String(text || "").split("\n");
+  function splitDiffHunks(diffText) {
+    const lines = String(diffText || "").split("\n");
+    const header = [];
+    const hunks = [];
+    let current = null;
     for (const line of lines) {
-      const span = document.createElement("div");
-      span.className = "diff-line";
-      if (line.startsWith("+") && !line.startsWith("+++")) span.classList.add("add");
-      else if (line.startsWith("-") && !line.startsWith("---")) span.classList.add("del");
-      else if (line.startsWith("@@")) span.classList.add("hunk");
-      span.textContent = line || " ";
-      el.diffViewBody.appendChild(span);
+      if (line.startsWith("diff ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
+        if (!current) header.push(line);
+        else current.lines.push(line);
+        continue;
+      }
+      if (line.startsWith("@@")) {
+        current = { header: line, lines: [line] };
+        hunks.push(current);
+        continue;
+      }
+      if (current) current.lines.push(line);
+      else header.push(line);
+    }
+    return { header, hunks };
+  }
+
+  function buildHunkPatch(filePath, headerLines, hunkLines) {
+    const path = String(filePath || "").replace(/\\/g, "/");
+    const hasGitHeader = headerLines.some((l) => l.startsWith("diff --git"));
+    const parts = [];
+    if (hasGitHeader) {
+      parts.push(...headerLines);
+    } else {
+      parts.push(`diff --git a/${path} b/${path}`);
+      parts.push(`--- a/${path}`);
+      parts.push(`+++ b/${path}`);
+    }
+    parts.push(...hunkLines);
+    return parts.join("\n") + "\n";
+  }
+
+  function renderDiffLines(text, filePath) {
+    el.diffViewBody.innerHTML = "";
+    const { header, hunks } = splitDiffHunks(text);
+    if (!hunks.length) {
+      const lines = String(text || "").split("\n");
+      for (const line of lines) {
+        const span = document.createElement("div");
+        span.className = "diff-line";
+        if (line.startsWith("+") && !line.startsWith("+++")) span.classList.add("add");
+        else if (line.startsWith("-") && !line.startsWith("---")) span.classList.add("del");
+        else if (line.startsWith("@@")) span.classList.add("hunk");
+        span.textContent = line || " ";
+        el.diffViewBody.appendChild(span);
+      }
+      return;
+    }
+    for (const hunk of hunks) {
+      const block = document.createElement("div");
+      block.className = "diff-hunk-block";
+      const bar = document.createElement("div");
+      bar.className = "diff-hunk-actions";
+      const mkBtn = (label, action, danger) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn ghost tiny" + (danger ? " danger" : "");
+        b.textContent = label;
+        b.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const patch = buildHunkPatch(filePath, header, hunk.lines);
+          try {
+            if (action === "revert") {
+              const ok = await showConfirm("还原改动块", "确定还原此改动块？此操作不可撤销。", {
+                okText: "还原",
+                danger: true,
+              });
+              if (!ok) return;
+            }
+            await gitAction(action, [], patch);
+            showToast(action === "stage" ? "已暂存改动块" : action === "unstage" ? "已取消暂存改动块" : "已还原改动块");
+          } catch (err) {
+            showToast(err.message || String(err), { error: true });
+          }
+        });
+        return b;
+      };
+      const scope = state.diffScope || "unstaged";
+      if (scope === "staged") {
+        bar.appendChild(mkBtn("取消暂存块", "unstage"));
+      } else {
+        bar.appendChild(mkBtn("暂存块", "stage"));
+        bar.appendChild(mkBtn("还原块", "revert", true));
+      }
+      block.appendChild(bar);
+      for (const line of hunk.lines) {
+        const span = document.createElement("div");
+        span.className = "diff-line";
+        if (line.startsWith("+") && !line.startsWith("+++")) span.classList.add("add");
+        else if (line.startsWith("-") && !line.startsWith("---")) span.classList.add("del");
+        else if (line.startsWith("@@")) span.classList.add("hunk");
+        span.textContent = line || " ";
+        block.appendChild(span);
+      }
+      el.diffViewBody.appendChild(block);
     }
   }
 
@@ -1497,7 +1600,7 @@
     if (el.diffViewStats) {
       el.diffViewStats.textContent = ` +${stats.plus} −${stats.minus}`;
     }
-    renderDiffLines(file.diff || "（无 diff 内容）");
+    renderDiffLines(file.diff || "（无 diff 内容）", file.path);
   }
 
   function updateReviewSummary(files) {
@@ -1576,11 +1679,16 @@
       do {
         state.diffRefreshPending = false;
         try {
-          const data = await api("/v1/workspace/diff");
+          const scope = state.diffScope || "unstaged";
+          const data = await api(
+            `/v1/workspace/diff?scope=${encodeURIComponent(scope)}&_=${Date.now()}`
+          );
           renderDiffList(data);
         } catch (err) {
-          el.diffError.hidden = false;
-          el.diffError.textContent = err.message || "加载改动失败";
+          if (el.diffError) {
+            el.diffError.hidden = false;
+            el.diffError.textContent = err.message || "加载改动失败";
+          }
         }
       } while (state.diffRefreshPending);
     } finally {
@@ -1660,23 +1768,27 @@
     return pref === "dark" ? "dark" : "light";
   }
 
-  function applyTheme(themeOrPref, { asPref = false } = {}) {
+  function applyTheme(themeOrPref, { asPref = false, persist = true } = {}) {
     let pref = themeOrPref;
-    if (asPref || themeOrPref === "system") {
-      state.themePref = themeOrPref === "system" ? "system" : themeOrPref === "dark" ? "dark" : "light";
+    if (asPref || themeOrPref === "system" || themeOrPref === "dark" || themeOrPref === "light") {
+      state.themePref =
+        themeOrPref === "system" ? "system" : themeOrPref === "dark" ? "dark" : "light";
       pref = state.themePref;
       try {
         localStorage.setItem(THEME_PREF_KEY, pref);
       } catch (_) {}
-    } else if (themeOrPref === "dark" || themeOrPref === "light") {
-      // legacy absolute theme still supported
-      pref = state.themePref || themeOrPref;
     }
     const t = resolveTheme(state.themePref || pref || "light");
     document.documentElement.setAttribute("data-theme", t);
     try {
       localStorage.setItem(THEME_KEY, t);
     } catch (_) {}
+    if (persist) {
+      api("/v1/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ theme: state.themePref || "light" }),
+      }).catch(() => {});
+    }
   }
 
   function toggleTheme() {
@@ -1735,7 +1847,7 @@
   }
 
   function hideAllPages() {
-    for (const id of ["launcher", "review", "files", "terminal", "sidechat", "plugins"]) {
+    for (const id of ["launcher", "review", "files", "terminal", "sidechat"]) {
       const p = pageEl(id);
       if (p) p.hidden = true;
     }
@@ -1751,7 +1863,6 @@
     renderTabs();
     if (tab.kind === "review") refreshDiff().catch(() => {});
     if (tab.kind === "files") loadFiles(state.filesPath).catch(() => {});
-    if (tab.kind === "plugins") renderPlugins();
     if (tab.kind === "sidechat") {
       startSidechatPolling();
       if (el.sidechatInput) el.sidechatInput.focus();
@@ -1905,17 +2016,7 @@
   }
 
   function renderPlugins() {
-    if (!el.pluginsPanel) return;
-    el.pluginsPanel.innerHTML = `
-      <div class="plugin-card">
-        <h3>内置工具说明</h3>
-        <p>以下为当前内置工作区能力一览，不是可安装的插件市场：</p>
-        <div>${state.builtinTools.map((t) => `<span class="tool-chip">${escapeHtml(t)}</span>`).join("")}</div>
-      </div>
-      <div class="plugin-card">
-        <h3>工作区终端</h3>
-        <p>在右侧「终端」标签页执行命令；Windows 下无黑窗。</p>
-      </div>`;
+    /* 插件入口已按产品结论移除：不再展示仅含说明的假页面 */
   }
 
   function termAppend(text, cls) {
@@ -2018,6 +2119,10 @@
     if (el.approveMode) {
       const mode = s.approval_mode || (s.auto_approve ? "full" : "ask");
       el.approveMode.value = ["ask", "approve_for_me", "full"].includes(mode) ? mode : "ask";
+      syncApproveModeLabel();
+    }
+    if (s.theme && ["light", "dark", "system"].includes(s.theme)) {
+      applyTheme(s.theme, { asPref: true, persist: false });
     }
     refreshConnectionMeta();
     updateEmptyState();
@@ -2186,16 +2291,48 @@
 
   function persistCurrentDraft() {
     if (!state.threadId) return;
-    state.drafts[state.threadId] = {
+    const draft = {
       text: el.chatInput ? el.chatInput.value : "",
       attachments: (state.pendingAttachments || []).map((a) => ({ ...a })),
       workspace_paths: (state.pendingWorkspacePaths || []).slice(),
     };
+    state.drafts[state.threadId] = draft;
     saveDrafts();
+    // 同步写入服务端 threads.json，避免 Alt+F4 / 关窗来不及跑卸载事件
+    const tid = state.threadId;
+    const empty = !String(draft.text || "").trim() && !(draft.attachments || []).length && !(draft.workspace_paths || []).length;
+    api(`/v1/threads/${tid}`, {
+      method: "PATCH",
+      body: JSON.stringify({ draft: empty ? null : draft }),
+    }).catch(() => {});
   }
 
-  function restoreDraft(id) {
-    const draft = (state.drafts && state.drafts[id]) || null;
+  function flushDraftSync() {
+    if (!state.threadId || !state.token) return;
+    persistCurrentDraft();
+    try {
+      const draft = state.drafts[state.threadId] || {
+        text: el.chatInput ? el.chatInput.value : "",
+        attachments: (state.pendingAttachments || []).map((a) => ({ ...a })),
+        workspace_paths: (state.pendingWorkspacePaths || []).slice(),
+      };
+      const empty =
+        !String(draft.text || "").trim() &&
+        !(draft.attachments || []).length &&
+        !(draft.workspace_paths || []).length;
+      const xhr = new XMLHttpRequest();
+      xhr.open("PATCH", `/v1/threads/${state.threadId}`, false);
+      xhr.setRequestHeader("Content-Type", "application/json");
+      xhr.setRequestHeader("X-Lingshu-Token", state.token);
+      xhr.send(JSON.stringify({ draft: empty ? null : draft }));
+    } catch (_) {}
+  }
+
+  function restoreDraft(id, serverDraft) {
+    const draft =
+      (serverDraft && typeof serverDraft === "object" ? serverDraft : null) ||
+      (state.drafts && state.drafts[id]) ||
+      null;
     clearPendingAttachments();
     if (!draft) {
       if (el.chatInput) el.chatInput.value = "";
@@ -2207,6 +2344,12 @@
     state.pendingWorkspacePaths = Array.isArray(draft.workspace_paths)
       ? draft.workspace_paths.slice()
       : [];
+    state.drafts[id] = {
+      text: draft.text || "",
+      attachments: state.pendingAttachments.slice(),
+      workspace_paths: state.pendingWorkspacePaths.slice(),
+    };
+    saveDrafts();
     renderComposerAttachments();
     autosizeInput();
   }
@@ -2215,6 +2358,10 @@
     if (!id || !state.drafts) return;
     delete state.drafts[id];
     saveDrafts();
+    api(`/v1/threads/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ draft: null }),
+    }).catch(() => {});
   }
 
   async function selectThread(id) {
@@ -2235,9 +2382,9 @@
     state.streamText = "";
     closeProcessGroup();
     if (el.truncateBanner) el.truncateBanner.hidden = true;
-    restoreDraft(id);
     await refreshThreads();
     const detail = await api(`/v1/threads/${id}`);
+    restoreDraft(id, detail.draft || null);
     el.threadTitle.textContent = detail.title || "会话";
     setThreadStatus(detail.status);
     state.queueItems = Array.isArray(detail.queue) ? detail.queue : [];
@@ -2387,6 +2534,7 @@
         break;
       case "window-close":
         try {
+          flushDraftSync();
           const bridge = window.pywebview && window.pywebview.api;
           if (bridge && typeof bridge.close_window === "function") bridge.close_window();
           else window.close();
@@ -2835,9 +2983,16 @@
 
   function openCommandPalette() {
     if (!el.commandPalette) return;
+    // 设置弹窗为顶层 dialog 时，先关闭以免命令面板被挡住
+    if (el.settingsDialog && el.settingsDialog.open) {
+      try {
+        el.settingsDialog.close();
+      } catch (_) {}
+    }
     state.commandPaletteOpen = true;
     state.commandPaletteIndex = 0;
     el.commandPalette.hidden = false;
+    el.commandPalette.style.zIndex = "2000";
     if (el.commandPaletteInput) {
       el.commandPaletteInput.value = "";
       el.commandPaletteInput.focus();
@@ -3061,32 +3216,6 @@
     await refreshDiff();
   }
 
-  // Override refreshDiff to pass scope
-  const _refreshDiffOrig = refreshDiff;
-  refreshDiff = async function refreshDiffScoped() {
-    if (state.diffRefreshInflight) {
-      state.diffRefreshPending = true;
-      return;
-    }
-    state.diffRefreshInflight = true;
-    try {
-      const scope = state.diffScope || "unstaged";
-      const data = await api(`/v1/workspace/diff?scope=${encodeURIComponent(scope)}`);
-      renderDiffList(data);
-    } catch (err) {
-      if (el.diffError) {
-        el.diffError.hidden = false;
-        el.diffError.textContent = err.message || String(err);
-      }
-    } finally {
-      state.diffRefreshInflight = false;
-      if (state.diffRefreshPending) {
-        state.diffRefreshPending = false;
-        refreshDiff().catch(() => {});
-      }
-    }
-  };
-
   function enhanceDiffLinesWithComments(path) {
     if (!el.diffViewBody) return;
     const lines = Array.from(el.diffViewBody.querySelectorAll(".diff-line"));
@@ -3188,7 +3317,8 @@
   el.btnSend.addEventListener("click", async (ev) => {
     const busy =
       state.threadStatus === "running" || state.threadStatus === "waiting_approval";
-    if (busy) {
+    // 有后续指令时走表单提交加入队列；仅空输入时 ■ 中断
+    if (busy && !hasPendingPayload()) {
       ev.preventDefault();
       try {
         await interruptThread();
@@ -3398,36 +3528,93 @@
     });
   }
 
-  if (el.approveMode) {
-    el.approveMode.addEventListener("change", async () => {
-      const mode = el.approveMode.value;
-      if (mode === "full") {
-        const ok = await showConfirm(
-          "切换到完全访问",
-          "完全访问将不再限制文件与命令确认。确定继续？",
-          { okText: "开启完全访问", danger: true }
+  function syncApproveModeLabel() {
+    const btn = document.getElementById("approve-mode-btn");
+    const menu = document.getElementById("approve-menu");
+    if (!el.approveMode || !btn) return;
+    const mode = el.approveMode.value || "ask";
+    const label =
+      mode === "full" ? "完全访问" : mode === "approve_for_me" ? "按规则放行" : "请求批准";
+    btn.textContent = label;
+    if (menu) {
+      menu.querySelectorAll("button[data-value]").forEach((b) => {
+        b.setAttribute("aria-selected", b.getAttribute("data-value") === mode ? "true" : "false");
+      });
+    }
+  }
+
+  async function setApprovalMode(mode) {
+    const prev = el.approveMode ? el.approveMode.value : "ask";
+    if (mode === "full") {
+      const ok = await showConfirm(
+        "切换到完全访问",
+        "完全访问将不再限制文件与命令确认。确定继续？",
+        { okText: "开启完全访问", danger: true }
+      );
+      if (!ok) {
+        if (el.approveMode) el.approveMode.value = prev;
+        syncApproveModeLabel();
+        return;
+      }
+    }
+    try {
+      if (el.approveMode) el.approveMode.value = mode;
+      syncApproveModeLabel();
+      const data = await api("/v1/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ approval_mode: mode }),
+      });
+      await refreshStatus();
+      if (mode === "approve_for_me") {
+        showToast(
+          (data && data.approval_mode_help) ||
+            "按规则放行：按安全规则自动放行写入与低风险命令；高风险命令仍会询问。不是模型逐条审查。"
         );
-        if (!ok) {
-          const s = state.status || {};
-          el.approveMode.value = s.approval_mode || (s.auto_approve ? "full" : "ask");
-          return;
-        }
       }
-      try {
-        const data = await api("/v1/settings", {
-          method: "PATCH",
-          body: JSON.stringify({ approval_mode: mode }),
+    } catch (err) {
+      showToast(err.message, { error: true });
+      if (el.approveMode) el.approveMode.value = prev;
+      syncApproveModeLabel();
+    }
+  }
+
+  {
+    const wrap = document.getElementById("approve-wrap");
+    const btn = document.getElementById("approve-mode-btn");
+    const menu = document.getElementById("approve-menu");
+    if (btn && menu) {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const open = menu.hidden;
+        menu.hidden = !open;
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        if (open) {
+          // 向上弹出，避免窗口底部裁切
+          menu.classList.add("open-up");
+        }
+      });
+      menu.querySelectorAll("button[data-value]").forEach((item) => {
+        item.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          menu.hidden = true;
+          btn.setAttribute("aria-expanded", "false");
+          setApprovalMode(item.getAttribute("data-value") || "ask");
         });
-        await refreshStatus();
-        if (mode === "approve_for_me") {
-          showToast(
-            (data && data.approval_mode_help) ||
-              "按规则放行：按安全规则自动放行写入与低风险命令；高风险命令仍会询问。不是模型逐条审查。"
-          );
+      });
+      document.addEventListener("click", () => {
+        if (!menu.hidden) {
+          menu.hidden = true;
+          btn.setAttribute("aria-expanded", "false");
         }
-      } catch (err) {
-        showToast(err.message, { error: true });
-      }
+      });
+    }
+    syncApproveModeLabel();
+  }
+
+  const settingTheme = document.getElementById("setting-theme");
+  if (settingTheme) {
+    settingTheme.addEventListener("change", () => {
+      applyTheme(settingTheme.value || "light", { asPref: true, persist: true });
     });
   }
 
@@ -3528,11 +3715,6 @@
     });
   }
 
-  if (el.btnNavPlugins) {
-    el.btnNavPlugins.addEventListener("click", () => {
-      openTab("plugins", "插件");
-    });
-  }
 
   if (el.btnNavBack) {
     el.btnNavBack.addEventListener("click", () => {
@@ -4308,19 +4490,29 @@
   // init
   loadDrafts();
   try {
-    applyTheme(state.themePref || localStorage.getItem(THEME_KEY) || "light", { asPref: true });
+    applyTheme(state.themePref || localStorage.getItem(THEME_KEY) || "light", {
+      asPref: true,
+      persist: false,
+    });
     setSidebarCollapsed(localStorage.getItem(SIDEBAR_KEY) === "1");
     const reviewPref = localStorage.getItem(REVIEW_KEY);
     setReviewCollapsed(reviewPref === "1" ? true : false);
   } catch (_) {
-    applyTheme("light", { asPref: true });
+    applyTheme("light", { asPref: true, persist: false });
     setReviewCollapsed(false);
   }
   closeAllMenus();
 
+  window.addEventListener("pagehide", flushDraftSync);
+  window.addEventListener("beforeunload", flushDraftSync);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushDraftSync();
+  });
+
   bootstrap()
     .then(() => {
       syncReasoningSelect();
+      syncApproveModeLabel();
       if (el.chatInput) el.chatInput.focus();
     })
     .catch((err) => {

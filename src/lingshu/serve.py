@@ -140,8 +140,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"threads": hub.list_threads()})
             return
         if path == "/v1/workspace/diff":
-            scope = (qs.get("scope") or ["all"])[0]
-            self._json(200, hub.workspace_diff(scope=str(scope or "all")))
+            scope = (qs.get("scope") or ["unstaged"])[0]
+            payload = hub.workspace_diff(scope=str(scope or "unstaged"))
+            blob = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._send(
+                200,
+                blob,
+                extra={
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "no-store",
+                },
+            )
             return
         if path == "/v1/projects":
             self._json(200, hub.list_projects())
@@ -385,6 +394,12 @@ class Handler(BaseHTTPRequestHandler):
                         self._json(400, {"error": "reasoning_effort 必须是字符串"})
                         return
                     self.server.hub.set_reasoning_effort(effort)
+                if "theme" in body:
+                    theme = body.get("theme")
+                    if not isinstance(theme, str):
+                        self._json(400, {"error": "theme 必须是字符串"})
+                        return
+                    self.server.hub.set_theme(theme)
                 if "base_url" in body:
                     base_url = body.get("base_url")
                     if not isinstance(base_url, str) or not base_url.strip():
@@ -417,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/v1/threads/"):
             tid = path.split("/")[3]
             fields = {}
-            for key in ("title", "pinned", "archived", "unread"):
+            for key in ("title", "pinned", "archived", "unread", "draft"):
                 if key in body:
                     fields[key] = body.get(key)
             try:

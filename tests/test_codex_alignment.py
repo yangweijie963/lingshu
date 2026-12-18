@@ -241,7 +241,10 @@ def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
     assert "帮我批准" not in html
     assert "帮我批准" not in js
     assert 'value="ask">按规则放行' not in html
-    assert 'value="approve_for_me"' in html and ">按规则放行<" in html.replace("\n", "")
+    assert 'data-value="approve_for_me"' in html and "按规则放行" in html
+    assert 'id="btn-nav-plugins"' not in html
+    assert 'id="page-plugins"' not in html
+    assert "内置工具说明" not in js
     assert "btn-open-settings" in html
     assert "activity-panel" in html
     assert "command-palette" in html
@@ -249,6 +252,11 @@ def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
     assert "请再运行一次灵枢电脑端以打开新窗口" not in js
     assert "bridge.new_window" in js
     assert "非模型逐条" in html or "不是模型" in js
+    assert "hasPendingPayload()" in js
+    assert "flushDraftSync" in js
+    assert "thread-unread-dot" in js
+    assert "diff-hunk-actions" in js or "暂存块" in js
+    assert 'scope=${encodeURIComponent(scope)}' in js or "scope=" in js
 
 
 def test_desktop_bridge_new_window(monkeypatch: pytest.MonkeyPatch) -> None:

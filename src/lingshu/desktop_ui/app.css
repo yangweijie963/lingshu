@@ -1061,7 +1061,11 @@ button { cursor: pointer; }
   gap: 6px;
   min-width: 0;
 }
-.approve-select, .model-select {
+.approve-wrap {
+  position: relative;
+  max-width: 150px;
+}
+.approve-select, .model-select, #approve-mode-btn {
   appearance: none;
   border: 0;
   background: transparent;
@@ -1069,15 +1073,57 @@ button { cursor: pointer; }
   padding: 4px 6px;
   border-radius: 8px;
   max-width: 150px;
+  cursor: pointer;
+  font: inherit;
 }
 .approve-select:hover, .model-select:hover,
-.approve-select:focus, .model-select:focus {
+.approve-select:focus, .model-select:focus,
+#approve-mode-btn:hover, #approve-mode-btn:focus {
   background: var(--bg-hover);
   color: var(--text);
 }
 .approve-select option, .model-select option {
   background: var(--bg-elevated);
   color: var(--text);
+}
+.approve-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 4px);
+  min-width: 148px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 4px;
+  z-index: 80;
+}
+.approve-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.approve-menu button:hover,
+.approve-menu button[aria-selected="true"] {
+  background: var(--bg-hover);
+}
+.diff-hunk-block {
+  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding-top: 4px;
+}
+.diff-hunk-actions {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 6px;
+  flex-wrap: wrap;
 }
 .ctx-chip {
   font-size: 12px;
@@ -1652,6 +1698,19 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 }
 .thread-menu button:hover { background: var(--bg-hover); }
 .thread-unread .thread-main { font-weight: 600; }
+.thread-unread-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+.thread-item.thread-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 
 .queue-bar {
   display: flex;
@@ -1840,7 +1899,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .project-picker {
   position: fixed;
   inset: 0;
-  z-index: 900;
+  z-index: 2000;
   background: rgba(15, 23, 42, 0.28);
   display: flex;
   align-items: flex-start;
@@ -1901,8 +1960,14 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
   border-bottom: 1px solid var(--border);
 }
 
-.settings-card { max-width: min(820px, calc(100vw - 24px)); width: min(820px, calc(100vw - 24px)); }
-.settings-layout { display: grid; grid-template-columns: 140px 1fr; gap: 12px; min-height: 360px; }
+.settings-card {
+  max-width: min(820px, calc(100vw - 24px));
+  width: min(820px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  box-sizing: border-box;
+}
+.settings-layout { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; min-height: 360px; }
 .settings-nav { display: flex; flex-direction: column; gap: 4px; }
 .settings-nav-item {
   border: 0;
@@ -1915,9 +1980,23 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 }
 .settings-nav-item.active,
 .settings-nav-item:hover { background: var(--bg-hover); color: var(--text); }
-.settings-body { min-width: 0; }
+.settings-body { min-width: 0; overflow: hidden; }
 .settings-pane h2 { margin: 0 0 12px; font-size: 18px; }
-.settings-note { margin-top: 10px; font-size: 12px; }
+.settings-note { margin-top: 10px; font-size: 12px; overflow-wrap: anywhere; word-break: break-word; }
+.conn-grid { min-width: 0; }
+.conn-fields { min-width: 0; }
+.conn-fields label,
+.conn-fields code,
+#conn-uri {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.dialog-field { min-width: 0; }
+.dialog-field select {
+  max-width: 100%;
+}
 .shortcut-table { margin-top: 10px; max-height: 320px; overflow: auto; }
 .shortcut-row {
   display: grid;

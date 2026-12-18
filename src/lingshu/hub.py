@@ -133,6 +133,7 @@ class ThreadState:
     pinned: bool = False
     archived: bool = False
     unread: bool = False
+    draft: dict[str, Any] | None = None
     queue: list[QueuedMessage] = field(default_factory=list)
     sidechat_messages: list[dict[str, Any]] = field(default_factory=list)
     sidechat_events: list[HubEvent] = field(default_factory=list)
@@ -174,17 +175,23 @@ class LingshuHub:
         self.threads: dict[str, ThreadState] = {}
         self.approvals: dict[str, PendingApproval] = {}
         self._lock = threading.Lock()
-        # 启动时的工作目录作为手机端可切换范围的根（桌面可放宽）
-        self.workdir_root = Path(settings.workdir).expanduser().resolve()
         # 配对失败锁定按来源（如客户端 IP），避免一人输错锁死所有人
         self._pair_failures: dict[str, int] = {}
         self._pair_locked_until: dict[str, float] = {}
         self.threads_path = threads_path or (self.pairing.path.parent / "threads.json")
+        self.ui_prefs_path = self.threads_path.parent / "ui_prefs.json"
         self.projects = projects or ProjectStore(path=self.pairing.path.parent / "projects.json")
         # 审批模式：ask / approve_for_me（对外「按规则放行」） / full
         # approve_for_me = 按 safety 规则自动放行写入与低风险命令（非模型自动审查）
         self.approval_mode = "ask"
         self.reasoning_effort = "medium"
+        self.ui_theme = "light"
+        self._load_ui_prefs()
+        # 恢复上次工作目录（写入 ui_prefs，避免误用全局 projects.json 干扰测试）
+        if self._ui_workdir and Path(self._ui_workdir).is_dir():
+            self.settings.workdir = Path(self._ui_workdir).expanduser().resolve()
+        # 启动时的工作目录作为手机端可切换范围的根（桌面可放宽）
+        self.workdir_root = Path(settings.workdir).expanduser().resolve()
         self._load_threads()
         try:
             self.projects.touch(str(self.settings.workdir))
@@ -254,6 +261,7 @@ class LingshuHub:
             "approval_mode": self.approval_mode,
             "approval_mode_help": APPROVAL_MODE_HELP.get(self.approval_mode, ""),
             "reasoning_effort": self.reasoning_effort,
+            "theme": self.ui_theme,
         }
 
     def connection_info(self, *, port: int, bind_host: str = "0.0.0.0") -> dict[str, Any]:
@@ -292,6 +300,8 @@ class LingshuHub:
                     f"手机端只能在启动工作目录内切换（根：{self.workdir_root}）"
                 ) from exc
         self.settings.workdir = path
+        self._ui_workdir = str(path)
+        self._persist_ui_prefs()
         # 保留历史消息，重建 Agent 时还原（避免切换目录后失忆）
         with self._lock:
             for state in self.threads.values():
@@ -611,6 +621,44 @@ class LingshuHub:
         )
         worker.start()
 
+    def set_theme(self, theme: str) -> dict[str, Any]:
+        theme = (theme or "").strip().lower()
+        if theme not in {"light", "dark", "system"}:
+            raise ValueError("theme 必须是 light / dark / system")
+        self.ui_theme = theme
+        self._persist_ui_prefs()
+        return self.status()
+
+    def _load_ui_prefs(self) -> None:
+        self._ui_workdir = ""
+        path = self.ui_prefs_path
+        if not path.is_file():
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(data, dict):
+            return
+        theme = str(data.get("theme") or "").strip().lower()
+        if theme in {"light", "dark", "system"}:
+            self.ui_theme = theme
+        workdir = str(data.get("workdir") or "").strip()
+        if workdir:
+            self._ui_workdir = workdir
+
+    def _persist_ui_prefs(self) -> None:
+        try:
+            _atomic_write_json(
+                self.ui_prefs_path,
+                {
+                    "theme": self.ui_theme,
+                    "workdir": self._ui_workdir or str(self.settings.workdir),
+                },
+            )
+        except OSError:
+            pass
+
     def update_thread(self, tid: str, **fields: Any) -> dict[str, Any]:
         state = self._get(tid)
         if state is None:
@@ -625,6 +673,29 @@ class LingshuHub:
                 state.archived = bool(fields["archived"])
             if "unread" in fields and fields["unread"] is not None:
                 state.unread = bool(fields["unread"])
+            if "draft" in fields:
+                draft = fields["draft"]
+                if draft is None:
+                    state.draft = None
+                elif isinstance(draft, dict):
+                    text = str(draft.get("text") or "")
+                    atts = draft.get("attachments") if isinstance(draft.get("attachments"), list) else []
+                    paths = (
+                        draft.get("workspace_paths")
+                        if isinstance(draft.get("workspace_paths"), list)
+                        else []
+                    )
+                    # 空草稿不占空间
+                    if not text.strip() and not atts and not paths:
+                        state.draft = None
+                    else:
+                        state.draft = {
+                            "text": text,
+                            "attachments": atts[:20],
+                            "workspace_paths": [str(p) for p in paths[:20]],
+                        }
+                else:
+                    raise ValueError("draft 必须是对象或 null")
         self._persist_threads()
         return self._thread_summary(state)
 
@@ -882,6 +953,7 @@ class LingshuHub:
                         "pinned": bool(state.pinned),
                         "archived": bool(state.archived),
                         "unread": bool(state.unread),
+                        "draft": state.draft,
                         "queue": [q.as_dict() for q in state.queue],
                         "sidechat_messages": list(state.sidechat_messages),
                         "sidechat_events": [e.as_dict() for e in state.sidechat_events[-200:]],
@@ -966,6 +1038,8 @@ class LingshuHub:
             side_msgs = item.get("sidechat_messages")
             if not isinstance(side_msgs, list):
                 side_msgs = []
+            draft_raw = item.get("draft")
+            draft = draft_raw if isinstance(draft_raw, dict) else None
             state = ThreadState(
                 id=tid,
                 title=str(item.get("title") or "会话"),
@@ -979,6 +1053,7 @@ class LingshuHub:
                 pinned=bool(item.get("pinned")),
                 archived=bool(item.get("archived")),
                 unread=bool(item.get("unread")),
+                draft=draft,
                 queue=queue_items,
                 sidechat_messages=[m for m in side_msgs if isinstance(m, dict)],
                 sidechat_events=side_events,
@@ -1000,6 +1075,7 @@ class LingshuHub:
             "pinned": bool(state.pinned),
             "archived": bool(state.archived),
             "unread": bool(state.unread),
+            "draft": state.draft,
             "queue": [q.as_dict() for q in state.queue],
         }
 

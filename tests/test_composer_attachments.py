@@ -177,9 +177,11 @@ def test_ui_codex_dedupe_and_cancel_does_not_chain_folder() -> None:
     assert 'case "help-plugins"' not in js
     assert 'case "help-status"' not in js
 
-    # 插件页不再放手机遥控卡片
-    plugins_fn = js[js.index("function renderPlugins()") : js.index("function termAppend")]
-    assert "手机遥控" not in plugins_fn
+    # 插件入口与说明页已移除（不再保留假的说明页）
+    assert 'id="btn-nav-plugins"' not in html
+    assert 'id="page-plugins"' not in html
+    assert "内置工具说明" not in js
+    assert "openTab(\"plugins\"" not in js
 
 
 # ---------- attachments API ----------

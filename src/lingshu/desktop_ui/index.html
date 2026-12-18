@@ -97,7 +97,6 @@
 
       <nav class="sidebar-nav">
         <button type="button" class="nav-item" id="btn-new-thread"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 12.8 4 9.2 11.4 1.8a1.4 1.4 0 0 1 2 2L6.8 12l-3.6.8Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.8 3.4 12.6 6.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg></span>新聊天</button>
-        <button type="button" class="nav-item" id="btn-nav-plugins"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="8.9" y="2.4" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="2.4" y="8.9" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="8.9" y="8.9" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/></svg></span>插件</button>
       </nav>
 
       <div class="sidebar-section" id="pinned-section" hidden>
@@ -184,11 +183,19 @@
                     </div>
                   </div>
                 </div>
-                <select id="approve-mode" class="approve-select" title="审批模式：请求批准 / 按规则放行 / 完全访问">
-                  <option value="ask" title="写入文件与高风险命令均需你批准">请求批准</option>
-                  <option value="approve_for_me" title="按安全规则自动放行工作区写入与低风险命令；高风险 shell 仍需批准（非模型逐条审查）">按规则放行</option>
-                  <option value="full" title="不再询问确认，可执行允许范围内的文件与命令">完全访问</option>
-                </select>
+                <div class="approve-wrap" id="approve-wrap">
+                  <button type="button" class="approve-select" id="approve-mode-btn" title="审批模式：请求批准 / 按规则放行 / 完全访问" aria-haspopup="listbox" aria-expanded="false">请求批准</button>
+                  <select id="approve-mode" class="approve-select-native" hidden aria-hidden="true">
+                    <option value="ask">请求批准</option>
+                    <option value="approve_for_me">按规则放行</option>
+                    <option value="full">完全访问</option>
+                  </select>
+                  <div class="approve-menu" id="approve-menu" hidden role="listbox">
+                    <button type="button" role="option" data-value="ask" title="写入文件与高风险命令均需你批准">请求批准</button>
+                    <button type="button" role="option" data-value="approve_for_me" title="按安全规则自动放行工作区写入与低风险命令；高风险 shell 仍需批准（非模型逐条审查）">按规则放行</button>
+                    <button type="button" role="option" data-value="full" title="不再询问确认，可执行允许范围内的文件与命令">完全访问</option>
+                  </div>
+                </div>
                 <button type="button" class="ctx-chip clickable" id="composer-project" title="选择项目">—</button>
               </div>
               <div class="composer-right">
@@ -309,9 +316,6 @@
         </div>
       </div>
 
-      <div class="workbench-page" id="page-plugins" hidden>
-        <div class="plugins-panel" id="plugins-panel"></div>
-      </div>
     </aside>
     </div>
   </div>

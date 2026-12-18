@@ -53,15 +53,12 @@ def collect_scoped_diff(workdir: Path, scope: str = "all") -> dict[str, Any]:
             payload["error"] = "无法确定主分支（main/master）"
             return payload
         payload["base_branch"] = base
-        code, out, err = _run_git(root, ["diff", f"{base}...HEAD"])
+        # 相对主分支 = 工作区（含已暂存）相对 base，不是仅已提交的 base...HEAD
+        code, out, err = _run_git(root, ["diff", base])
         if code != 0 and not (out or "").strip():
-            # 回退：相对 base 的工作区 diff
-            code2, out2, err2 = _run_git(root, ["diff", base])
-            if code2 != 0 and not (out2 or "").strip():
-                payload["error"] = (err2 or err or out or "相对主分支 diff 失败").strip()
-                return payload
-            out = out2 or ""
-        files = _files_from_diff_and_status(root, out or "", staged=False, include_untracked=False)
+            payload["error"] = (err or out or "相对主分支 diff 失败").strip()
+            return payload
+        files = _files_from_diff_and_status(root, out or "", staged=False, include_untracked=True)
         payload["files"] = files
         return payload
 
@@ -79,7 +76,7 @@ def git_mutate(workdir: Path, *, action: str, paths: list[str], hunk: str | None
     if root is None:
         raise ValueError("当前工作目录不是 git 仓库")
 
-    if hunk and action in {"stage", "unstage"}:
+    if hunk and action in {"stage", "unstage", "revert"}:
         return _apply_hunk(root, action=action, hunk=hunk)
 
     if action == "stage":
@@ -123,14 +120,28 @@ def _apply_hunk(root: Path, *, action: str, hunk: str) -> dict[str, Any]:
     import tempfile
 
     text = hunk if hunk.endswith("\n") else hunk + "\n"
+    # git apply 需要完整 diff --git 头；若只有 @@ 块则尽力应用
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as fh:
         fh.write(text)
         patch_path = fh.name
     try:
         if action == "stage":
             code, out, err = _run_git(root, ["apply", "--cached", "--unidiff-zero", patch_path])
+            if code != 0:
+                code, out, err = _run_git(root, ["apply", "--cached", patch_path])
+        elif action == "unstage":
+            code, out, err = _run_git(
+                root, ["apply", "--cached", "--reverse", "--unidiff-zero", patch_path]
+            )
+            if code != 0:
+                code, out, err = _run_git(root, ["apply", "--cached", "--reverse", patch_path])
+        elif action == "revert":
+            # 还原工作区该块
+            code, out, err = _run_git(root, ["apply", "--reverse", "--unidiff-zero", patch_path])
+            if code != 0:
+                code, out, err = _run_git(root, ["apply", "--reverse", patch_path])
         else:
-            code, out, err = _run_git(root, ["apply", "--cached", "--reverse", "--unidiff-zero", patch_path])
+            raise ValueError(f"未知 action：{action}")
         if code != 0:
             raise ValueError((err or out or "git apply 失败").strip())
     finally:

@@ -111,6 +111,7 @@ class OpenAICompatClient:
                         piece = delta["content"]
                         content_chunks.append(piece)
                         if on_text:
+                            # 允许回调抛出中断异常并立刻结束流
                             on_text(piece)
 
                     if "tool_calls" in delta:
