@@ -75,7 +75,10 @@ def test_ui_has_popover_and_no_prompt_on_plus() -> None:
     assert 'data-plus-action="attach-files"' in html
     assert 'data-plus-action="attach-workspace"' in html
     assert 'data-plus-action="add-folder"' in html
-    assert 'data-plus-action="new-session"' in html
+    # 新聊天已在左侧栏；+ 菜单不再重复「新建会话」
+    plus_menu = html[html.index('id="composer-plus-menu"') : html.index('id="composer-plus-picker"')]
+    assert "新建会话" not in plus_menu
+    assert 'data-plus-action="new-session"' not in plus_menu
     assert "composer-plus-menu" in css
     assert "composer-attachments" in css
 
@@ -492,9 +495,9 @@ def test_open_desktop_window_registers_js_api(monkeypatch: pytest.MonkeyPatch) -
     assert isinstance(captured["kwargs"]["js_api"], DesktopBridge)
 
 
-def test_version_bumped_to_0_5_3() -> None:
+def test_version_bumped_to_0_5_4() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     from lingshu import __version__
 
-    assert 'version = "0.5.3"' in text
-    assert __version__ == "0.5.3"
+    assert 'version = "0.5.4"' in text
+    assert __version__ == "0.5.4"

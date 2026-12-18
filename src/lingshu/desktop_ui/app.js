@@ -2699,12 +2699,6 @@
       await addProjectFolder();
       return;
     }
-    if (action === "new-session") {
-      closeComposerPlusMenu();
-      clearChatView();
-      clearPendingAttachments();
-      if (el.chatInput) el.chatInput.focus();
-    }
   }
 
   if (el.btnComposerPlus) {
