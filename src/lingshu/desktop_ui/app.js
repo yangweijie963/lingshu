@@ -49,7 +49,9 @@
     const host = document.getElementById("toast-host");
     if (!host) return;
     const error = Boolean(opts.error);
-    const sticky = Boolean(opts.sticky || error);
+    // Errors get a close button but still auto-dismiss so they cannot permanently
+    // cover the code-review panel. Only opts.sticky=true stays until closed.
+    const sticky = Boolean(opts.sticky);
     const item = document.createElement("div");
     item.className = "toast" + (error ? " error" : "");
     const msg = document.createElement("div");
@@ -69,7 +71,7 @@
     if (!sticky) {
       setTimeout(() => {
         if (item.isConnected) item.remove();
-      }, opts.duration || (error ? 6000 : 3500));
+      }, opts.duration || (error ? 8000 : 3500));
     }
   }
 

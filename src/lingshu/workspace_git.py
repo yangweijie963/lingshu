@@ -116,30 +116,70 @@ def git_mutate(workdir: Path, *, action: str, paths: list[str], hunk: str | None
     return {"ok": True, "action": action, "paths": rels}
 
 
-def _apply_hunk(root: Path, *, action: str, hunk: str) -> dict[str, Any]:
+def _normalize_patch_text(hunk: str) -> str:
+    """Preserve CRLF-in-content from git diff; ensure a trailing newline.
+
+    Do not rewrite line endings: Windows text-mode writes used to turn LF patches
+    into CRLF (and CRLF-content patches into CRCRLF), which makes git apply fail
+    with ``patch does not apply`` for both LF and CRLF working-tree files.
+    """
+    text = hunk.replace("\0", "")
+    if not text.endswith("\n"):
+        text += "\n"
+    return text
+
+
+def _write_patch_file(text: str) -> str:
+    """Write patch bytes without newline translation (critical on Windows)."""
     import tempfile
 
-    text = hunk if hunk.endswith("\n") else hunk + "\n"
+    fd, patch_path = tempfile.mkstemp(prefix="lingshu-hunk-", suffix=".patch")
+    try:
+        with open(fd, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+    except Exception:
+        try:
+            Path(patch_path).unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return patch_path
+
+
+def _git_apply_variants(root: Path, *, reverse: bool, cached: bool, patch_path: str) -> tuple[int, str, str]:
+    """Try common git-apply flag combinations until one succeeds."""
+    base = ["apply"]
+    if cached:
+        base.append("--cached")
+    if reverse:
+        base.append("--reverse")
+    attempts = [
+        [*base, "--whitespace=nowarn", patch_path],
+        [*base, "--unidiff-zero", "--whitespace=nowarn", patch_path],
+        [*base, patch_path],
+        [*base, "--unidiff-zero", patch_path],
+    ]
+    last = (1, "", "git apply 失败")
+    for args in attempts:
+        code, out, err = _run_git(root, args)
+        last = (code, out, err)
+        if code == 0:
+            return last
+    return last
+
+
+def _apply_hunk(root: Path, *, action: str, hunk: str) -> dict[str, Any]:
+    text = _normalize_patch_text(hunk)
     # git apply 需要完整 diff --git 头；若只有 @@ 块则尽力应用
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as fh:
-        fh.write(text)
-        patch_path = fh.name
+    patch_path = _write_patch_file(text)
     try:
         if action == "stage":
-            code, out, err = _run_git(root, ["apply", "--cached", "--unidiff-zero", patch_path])
-            if code != 0:
-                code, out, err = _run_git(root, ["apply", "--cached", patch_path])
+            code, out, err = _git_apply_variants(root, reverse=False, cached=True, patch_path=patch_path)
         elif action == "unstage":
-            code, out, err = _run_git(
-                root, ["apply", "--cached", "--reverse", "--unidiff-zero", patch_path]
-            )
-            if code != 0:
-                code, out, err = _run_git(root, ["apply", "--cached", "--reverse", patch_path])
+            code, out, err = _git_apply_variants(root, reverse=True, cached=True, patch_path=patch_path)
         elif action == "revert":
             # 还原工作区该块
-            code, out, err = _run_git(root, ["apply", "--reverse", "--unidiff-zero", patch_path])
-            if code != 0:
-                code, out, err = _run_git(root, ["apply", "--reverse", patch_path])
+            code, out, err = _git_apply_variants(root, reverse=True, cached=False, patch_path=patch_path)
         else:
             raise ValueError(f"未知 action：{action}")
         if code != 0:
