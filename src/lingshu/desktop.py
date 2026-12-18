@@ -393,6 +393,10 @@ def run_desktop(
 ) -> None:
     """启动同伴 HTTP，并在主线程打开桌面窗口（关闭窗口即停止服务）。"""
     from lingshu.serve import create_server
+    from lingshu.ssl_trust import configure_system_truststore
+
+    # 让 HTTPS（含企业代理根 CA）走操作系统信任库；失败则静默回退默认校验
+    configure_system_truststore()
 
     httpd = create_server(hub, host=host, port=port)
     actual_port = httpd.server_address[1]

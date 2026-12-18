@@ -453,6 +453,10 @@ def create_server(hub: LingshuHub, *, host: str = "0.0.0.0", port: int = 17820) 
 
 
 def serve_forever(hub: LingshuHub, *, host: str = "0.0.0.0", port: int = 17820) -> None:
+    from lingshu.ssl_trust import configure_system_truststore
+
+    # 同伴服务启动时注入 OS 信任库，便于 LLM / 外连 HTTPS 识别企业根 CA
+    configure_system_truststore()
     httpd = create_server(hub, host=host, port=port)
     actual_port = httpd.server_address[1]
     httpd.listen_port = actual_port
