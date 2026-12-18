@@ -149,6 +149,6 @@ def test_pyproject_lists_truststore_and_version() -> None:
     from lingshu import __version__
 
     text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.5.2"' in text
+    assert 'version = "0.5.3"' in text
     assert "truststore>=0.10" in text
-    assert __version__ == "0.5.2"
+    assert __version__ == "0.5.3"

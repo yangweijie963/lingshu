@@ -341,7 +341,121 @@ def _schedule_icon_apply(ico_path: Path) -> None:
     threading.Thread(target=_worker, name="lingshu-icon", daemon=True).start()
 
 
-def open_desktop_window(url: str) -> str:
+class DesktopBridge:
+    """暴露给前端的原生桥接：仅文件/文件夹选择，绝不提供任意路径读取。"""
+
+    _MAX_PICK_BYTES = 10 * 1024 * 1024
+
+    def __init__(self) -> None:
+        self._window: Any = None
+
+    def bind_window(self, window: Any) -> None:
+        self._window = window
+
+    def pick_files(self) -> dict[str, Any]:
+        """打开原生多选文件对话框，返回 ``{files: [...], skipped: [...]}``。
+
+        每个文件：``{name, size, mime, data_b64}``。超过 10MB 的进入 skipped。
+        """
+        import base64
+        import mimetypes
+
+        window = self._window
+        if window is None:
+            return {"error": "窗口未就绪", "files": [], "skipped": []}
+
+        try:
+            import webview  # type: ignore
+        except ImportError:
+            return {"error": "未安装 pywebview", "files": [], "skipped": []}
+
+        dialog = getattr(webview, "FileDialog", None)
+        if dialog is not None:
+            dialog_type = getattr(dialog, "OPEN", None)
+        else:
+            dialog_type = getattr(webview, "OPEN_DIALOG", None)
+        if dialog_type is None:
+            return {"error": "当前 pywebview 不支持文件对话框", "files": [], "skipped": []}
+
+        try:
+            result = window.create_file_dialog(dialog_type, allow_multiple=True)
+        except TypeError:
+            # 部分版本用 file_types 位置参数签名不同
+            result = window.create_file_dialog(dialog_type, True)
+        except Exception as exc:
+            return {"error": str(exc), "files": [], "skipped": []}
+
+        if not result:
+            return {"files": [], "skipped": []}
+
+        paths = result if isinstance(result, (list, tuple)) else [result]
+        files: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        for raw in paths:
+            path = Path(str(raw))
+            if not path.is_file():
+                skipped.append({"name": path.name, "reason": "不是文件"})
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError as exc:
+                skipped.append({"name": path.name, "reason": str(exc)})
+                continue
+            if size > self._MAX_PICK_BYTES:
+                skipped.append(
+                    {
+                        "name": path.name,
+                        "size": size,
+                        "reason": f"超过 {self._MAX_PICK_BYTES // (1024 * 1024)} MB 上限",
+                    }
+                )
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError as exc:
+                skipped.append({"name": path.name, "reason": str(exc)})
+                continue
+            mime, _ = mimetypes.guess_type(path.name)
+            files.append(
+                {
+                    "name": path.name,
+                    "size": len(data),
+                    "mime": mime or "application/octet-stream",
+                    "data_b64": base64.b64encode(data).decode("ascii"),
+                }
+            )
+        return {"files": files, "skipped": skipped}
+
+    def pick_folder(self) -> str | None:
+        """打开原生文件夹对话框，返回选中路径或 ``None``。"""
+        window = self._window
+        if window is None:
+            return None
+        try:
+            import webview  # type: ignore
+        except ImportError:
+            return None
+
+        dialog = getattr(webview, "FileDialog", None)
+        if dialog is not None:
+            dialog_type = getattr(dialog, "FOLDER", None)
+        else:
+            dialog_type = getattr(webview, "FOLDER_DIALOG", None)
+        if dialog_type is None:
+            return None
+
+        try:
+            result = window.create_file_dialog(dialog_type)
+        except Exception:
+            return None
+        if not result:
+            return None
+        if isinstance(result, (list, tuple)):
+            return str(result[0]) if result else None
+        return str(result)
+
+
+def open_desktop_window(url: str, *, js_api: Any | None = None) -> str:
     """在当前线程（必须是主线程）打开原生窗口，阻塞直到用户关闭窗口。
 
     返回后端名称 ``webview``。未安装 pywebview 时抛出 ``DesktopWindowError``，
@@ -363,7 +477,16 @@ def open_desktop_window(url: str) -> str:
     _set_windows_app_user_model_id()
     ico_path = _resolve_desktop_icon_path()
 
-    window = webview.create_window(_WINDOW_TITLE, url, width=1280, height=800)
+    bridge = js_api if js_api is not None else DesktopBridge()
+    window = webview.create_window(
+        _WINDOW_TITLE,
+        url,
+        width=1280,
+        height=800,
+        js_api=bridge,
+    )
+    if isinstance(bridge, DesktopBridge):
+        bridge.bind_window(window)
 
     if ico_path is not None and sys.platform == "win32":
         applied = {"done": False}

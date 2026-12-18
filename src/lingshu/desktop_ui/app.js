@@ -34,6 +34,15 @@
     navIndex: -1,
     navSilent: false,
     openMenu: null,
+    pendingAttachments: [],
+    pendingWorkspacePaths: [],
+    composerPlusOpen: false,
+    composerPlusMode: "menu",
+    pickerPath: "",
+    pickerQuery: "",
+    pickerItems: [],
+    pickerActiveIndex: 0,
+    plusMenuActiveIndex: 0,
     builtinTools: [
       "run_shell",
       "git_status",
@@ -123,6 +132,15 @@
     btnMenuTheme: document.getElementById("btn-menu-theme"),
     btnMenuRefresh: document.getElementById("btn-menu-refresh"),
     btnComposerPlus: document.getElementById("btn-composer-plus"),
+    composerPlusWrap: document.getElementById("composer-plus-wrap"),
+    composerPlusMenu: document.getElementById("composer-plus-menu"),
+    composerPlusMain: document.getElementById("composer-plus-main"),
+    composerPlusPicker: document.getElementById("composer-plus-picker"),
+    composerAttachments: document.getElementById("composer-attachments"),
+    composerFileInput: document.getElementById("composer-file-input"),
+    pickerBack: document.getElementById("picker-back"),
+    pickerSearch: document.getElementById("picker-search"),
+    pickerList: document.getElementById("picker-list"),
     tabList: document.getElementById("tab-list"),
     btnNewTab: document.getElementById("btn-new-tab"),
     launcherSearch: document.getElementById("launcher-search"),
@@ -558,14 +576,75 @@
     scrollChatToBottom();
   }
 
-  function appendUserMessage(text) {
+  function appendReadonlyAttachmentChips(host, payload) {
+    if (!host || !payload) return;
+    const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+    const workspacePaths = Array.isArray(payload.workspace_paths) ? payload.workspace_paths : [];
+    if (!attachments.length && !workspacePaths.length) return;
+    const row = document.createElement("div");
+    row.className = "msg-attachments";
+    for (const att of attachments) {
+      const chip = document.createElement("div");
+      chip.className = "attach-chip";
+      if ((att.kind === "image" || String(att.mime || "").startsWith("image/")) && att.id) {
+        const img = document.createElement("img");
+        img.className = "attach-thumb";
+        img.alt = att.name || "image";
+        img.src = `/v1/attachments/${att.id}`;
+        chip.appendChild(img);
+      } else {
+        const icon = document.createElement("span");
+        icon.className = "attach-icon";
+        icon.textContent = "F";
+        chip.appendChild(icon);
+      }
+      const meta = document.createElement("div");
+      meta.className = "attach-meta";
+      const name = document.createElement("div");
+      name.className = "attach-name";
+      name.textContent = att.name || "file";
+      meta.appendChild(name);
+      if (att.size != null) {
+        const sub = document.createElement("div");
+        sub.className = "attach-sub";
+        sub.textContent = formatBytes(att.size);
+        meta.appendChild(sub);
+      }
+      chip.appendChild(meta);
+      row.appendChild(chip);
+    }
+    for (const path of workspacePaths) {
+      const chip = document.createElement("div");
+      chip.className = "attach-chip";
+      const icon = document.createElement("span");
+      icon.className = "attach-icon";
+      icon.textContent = "@";
+      chip.appendChild(icon);
+      const meta = document.createElement("div");
+      meta.className = "attach-meta";
+      const name = document.createElement("div");
+      name.className = "attach-name";
+      name.textContent = `@${path}`;
+      meta.appendChild(name);
+      chip.appendChild(meta);
+      row.appendChild(chip);
+    }
+    host.appendChild(row);
+  }
+
+  function appendUserMessage(text, payload) {
     finalizeStreamNode();
     closeProcessGroup();
     const wrap = document.createElement("div");
     wrap.className = "msg user";
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = text == null ? "" : String(text);
+    const display = text == null ? "" : String(text);
+    if (display) bubble.textContent = display;
+    appendReadonlyAttachmentChips(bubble, payload || {});
+    if (!display && !bubble.querySelector(".msg-attachments")) {
+      bubble.textContent = "";
+    }
     wrap.appendChild(bubble);
     el.chatLog.appendChild(wrap);
     scrollChatToBottom();
@@ -637,7 +716,9 @@
     }
     if (kindName === "user") {
       maybeTimeSep(event.created_at);
-      appendUserMessage(payloadText(event.payload));
+      const payload = event.payload || {};
+      // 只展示用户原文 + 只读附件芯片，绝不把注入的文件正文渲到气泡里
+      appendUserMessage(payload.text != null ? String(payload.text) : "", payload);
       return;
     }
     if (kindName === "tool" || kindName === "tool_result") {
@@ -817,9 +898,16 @@
     if (el.modelSelect) el.modelSelect.disabled = !on || state.threadStatus === "running";
   }
 
+  function hasPendingPayload() {
+    return (
+      Boolean(el.chatInput.value.trim()) ||
+      state.pendingAttachments.length > 0 ||
+      state.pendingWorkspacePaths.length > 0
+    );
+  }
+
   function updateSendButton() {
     const running = state.threadStatus === "running";
-    const hasText = Boolean(el.chatInput.value.trim());
     if (running) {
       el.btnSend.disabled = false;
       el.btnSend.classList.add("stop");
@@ -831,7 +919,195 @@
       el.btnSend.textContent = "↑";
       el.btnSend.title = "发送";
       el.btnSend.type = "submit";
-      el.btnSend.disabled = el.chatInput.disabled || !hasText;
+      el.btnSend.disabled = el.chatInput.disabled || !hasPendingPayload();
+    }
+  }
+
+  function formatBytes(n) {
+    let v = Number(n) || 0;
+    const units = ["B", "KB", "MB", "GB"];
+    for (let i = 0; i < units.length; i += 1) {
+      if (v < 1024 || i === units.length - 1) {
+        return i === 0 ? `${Math.round(v)} ${units[i]}` : `${v.toFixed(1)} ${units[i]}`;
+      }
+      v /= 1024;
+    }
+    return `${Math.round(v)} B`;
+  }
+
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function dataUrlToB64(dataUrl) {
+    const idx = String(dataUrl || "").indexOf(",");
+    return idx >= 0 ? dataUrl.slice(idx + 1) : "";
+  }
+
+  function renderComposerAttachments() {
+    const host = el.composerAttachments;
+    if (!host) return;
+    host.innerHTML = "";
+    const hasAny =
+      state.pendingAttachments.length > 0 || state.pendingWorkspacePaths.length > 0;
+    host.hidden = !hasAny;
+    for (const att of state.pendingAttachments) {
+      const chip = document.createElement("div");
+      chip.className = "attach-chip";
+      chip.dataset.attachId = att.id || "";
+      if (att.kind === "image" && (att.previewUrl || att.id)) {
+        const img = document.createElement("img");
+        img.className = "attach-thumb";
+        img.alt = att.name || "image";
+        img.src = att.previewUrl || `/v1/attachments/${att.id}`;
+        chip.appendChild(img);
+      } else {
+        const icon = document.createElement("span");
+        icon.className = "attach-icon";
+        icon.textContent = "F";
+        chip.appendChild(icon);
+      }
+      const meta = document.createElement("div");
+      meta.className = "attach-meta";
+      const name = document.createElement("div");
+      name.className = "attach-name";
+      name.textContent = att.name || "file";
+      name.title = att.name || "";
+      meta.appendChild(name);
+      const sub = document.createElement("div");
+      sub.className = "attach-sub";
+      sub.textContent = formatBytes(att.size || 0);
+      meta.appendChild(sub);
+      chip.appendChild(meta);
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "attach-remove";
+      rm.title = "移除";
+      rm.textContent = "×";
+      rm.addEventListener("click", () => {
+        state.pendingAttachments = state.pendingAttachments.filter((x) => x !== att);
+        if (att.previewUrl && String(att.previewUrl).startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(att.previewUrl);
+          } catch (_) {}
+        }
+        renderComposerAttachments();
+        updateSendButton();
+      });
+      chip.appendChild(rm);
+      host.appendChild(chip);
+    }
+    for (const path of state.pendingWorkspacePaths) {
+      const chip = document.createElement("div");
+      chip.className = "attach-chip";
+      const icon = document.createElement("span");
+      icon.className = "attach-icon";
+      icon.textContent = "@";
+      chip.appendChild(icon);
+      const meta = document.createElement("div");
+      meta.className = "attach-meta";
+      const name = document.createElement("div");
+      name.className = "attach-name";
+      name.textContent = `@${path}`;
+      name.title = path;
+      meta.appendChild(name);
+      chip.appendChild(meta);
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "attach-remove";
+      rm.title = "移除";
+      rm.textContent = "×";
+      rm.addEventListener("click", () => {
+        state.pendingWorkspacePaths = state.pendingWorkspacePaths.filter((p) => p !== path);
+        renderComposerAttachments();
+        updateSendButton();
+      });
+      chip.appendChild(rm);
+      host.appendChild(chip);
+    }
+    updateSendButton();
+  }
+
+  function clearPendingAttachments() {
+    for (const att of state.pendingAttachments) {
+      if (att.previewUrl && String(att.previewUrl).startsWith("blob:")) {
+        try {
+          URL.revokeObjectURL(att.previewUrl);
+        } catch (_) {}
+      }
+    }
+    state.pendingAttachments = [];
+    state.pendingWorkspacePaths = [];
+    renderComposerAttachments();
+  }
+
+  async function uploadAttachmentPayload({ name, mime, data_b64, previewUrl }) {
+    const meta = await api("/v1/attachments", {
+      method: "POST",
+      body: JSON.stringify({
+        name: name || "file",
+        mime: mime || "application/octet-stream",
+        data_b64,
+      }),
+    });
+    const item = {
+      id: meta.id,
+      name: meta.name || name || "file",
+      size: meta.size || 0,
+      mime: meta.mime || mime || "application/octet-stream",
+      kind: meta.kind || "binary",
+      previewUrl: previewUrl || (meta.kind === "image" ? `/v1/attachments/${meta.id}` : ""),
+    };
+    state.pendingAttachments.push(item);
+    renderComposerAttachments();
+    return item;
+  }
+
+  async function uploadBrowserFile(file) {
+    if (!file) return null;
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error(`${file.name || "文件"} 超过 10 MB 上限`);
+    }
+    const dataUrl = await fileToDataUrl(file);
+    const data_b64 = dataUrlToB64(dataUrl);
+    let previewUrl = "";
+    if ((file.type || "").startsWith("image/")) {
+      try {
+        previewUrl = URL.createObjectURL(file);
+      } catch (_) {
+        previewUrl = dataUrl;
+      }
+    }
+    return uploadAttachmentPayload({
+      name: file.name || "file",
+      mime: file.type || "application/octet-stream",
+      data_b64,
+      previewUrl,
+    });
+  }
+
+  async function uploadSelectedFiles(fileList) {
+    const files = Array.from(fileList || []);
+    for (const file of files) {
+      try {
+        await uploadBrowserFile(file);
+      } catch (err) {
+        alert(err.message || String(err));
+      }
+    }
+  }
+
+  function addWorkspacePathChip(path) {
+    const rel = String(path || "").replace(/\\/g, "/").replace(/^@/, "").trim();
+    if (!rel) return;
+    if (!state.pendingWorkspacePaths.includes(rel)) {
+      state.pendingWorkspacePaths.push(rel);
+      renderComposerAttachments();
     }
   }
 
@@ -1506,6 +1782,7 @@
     updateEmptyState();
     renderThreads(state.threadsCache);
     pushNavHistory(null);
+    clearPendingAttachments();
   }
 
   async function selectThread(id) {
@@ -1830,18 +2107,37 @@
       alert("任务进行中，可先中断后再发送");
       return;
     }
+    const attachments = state.pendingAttachments.map((a) => ({ id: a.id }));
+    const workspace_paths = state.pendingWorkspacePaths.slice();
+    const snapshotAttachments = state.pendingAttachments.slice();
+    const snapshotWorkspace = workspace_paths.slice();
+    const snapshotText = text;
     el.chatInput.value = "";
+    clearPendingAttachments();
     autosizeInput();
-    const summary = await api(`/v1/threads/${tid}/messages`, {
-      method: "POST",
-      body: JSON.stringify({ text }),
-    });
-    if (summary && summary.title && el.threadTitle) {
-      el.threadTitle.textContent = summary.title;
+    const body = { text };
+    if (attachments.length) body.attachments = attachments;
+    if (workspace_paths.length) body.workspace_paths = workspace_paths;
+    try {
+      const summary = await api(`/v1/threads/${tid}/messages`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      if (summary && summary.title && el.threadTitle) {
+        el.threadTitle.textContent = summary.title;
+      }
+      setThreadStatus("running");
+      updateEmptyState();
+      startPolling();
+    } catch (err) {
+      // 失败时恢复输入与附件
+      el.chatInput.value = snapshotText;
+      state.pendingAttachments = snapshotAttachments;
+      state.pendingWorkspacePaths = snapshotWorkspace;
+      renderComposerAttachments();
+      autosizeInput();
+      throw err;
     }
-    setThreadStatus("running");
-    updateEmptyState();
-    startPolling();
   }
 
   async function interruptThread() {
@@ -1870,7 +2166,9 @@
     ev.preventDefault();
     if (state.threadStatus === "running") return;
     const text = el.chatInput.value.trim();
-    if (!text) return;
+    if (!text && !state.pendingAttachments.length && !state.pendingWorkspacePaths.length) {
+      return;
+    }
     try {
       await sendMessage(text);
     } catch (err) {
@@ -2139,13 +2437,77 @@
   document.addEventListener("click", (ev) => {
     if (ev.target.closest(".menu-root") || ev.target.closest(".brand-wrap")) return;
     if (ev.target.closest("#more-menu") || ev.target.closest("#btn-nav-more")) return;
+    if (ev.target.closest("#composer-plus-wrap")) return;
     closeAllMenus();
+    if (state.composerPlusOpen) closeComposerPlusMenu();
   });
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
+      if (state.composerPlusOpen) {
+        closeComposerPlusMenu({ focusPlus: true });
+        ev.preventDefault();
+        return;
+      }
       closeAllMenus();
       return;
+    }
+    if (state.composerPlusOpen && state.composerPlusMode === "menu") {
+      const items = plusMenuItems();
+      if (!items.length) {
+        // fall through
+      } else if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        state.plusMenuActiveIndex = (state.plusMenuActiveIndex + 1) % items.length;
+        highlightPlusMenuItems();
+        return;
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        state.plusMenuActiveIndex =
+          (state.plusMenuActiveIndex - 1 + items.length) % items.length;
+        highlightPlusMenuItems();
+        return;
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        const btn = items[state.plusMenuActiveIndex];
+        if (btn) {
+          runPlusAction(btn.getAttribute("data-plus-action")).catch((err) =>
+            alert(err.message)
+          );
+        }
+        return;
+      }
+    }
+    if (state.composerPlusOpen && state.composerPlusMode === "picker") {
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (!state.pickerItems.length) return;
+        state.pickerActiveIndex = (state.pickerActiveIndex + 1) % state.pickerItems.length;
+        renderWorkspacePicker();
+        return;
+      }
+      if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (!state.pickerItems.length) return;
+        state.pickerActiveIndex =
+          (state.pickerActiveIndex - 1 + state.pickerItems.length) % state.pickerItems.length;
+        renderWorkspacePicker();
+        return;
+      }
+      if (ev.key === "Enter") {
+        const entry = state.pickerItems[state.pickerActiveIndex];
+        if (!entry) return;
+        ev.preventDefault();
+        if (entry.type === "dir") {
+          state.pickerPath = entry.path || entry.name || "";
+          state.pickerQuery = "";
+          if (el.pickerSearch) el.pickerSearch.value = "";
+          loadWorkspacePicker().catch((err) => alert(err.message));
+        } else {
+          addWorkspacePathChip(entry.path || entry.name || "");
+        }
+        return;
+      }
     }
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === "n" || ev.key === "N")) {
       const tag = (ev.target && ev.target.tagName) || "";
@@ -2159,20 +2521,302 @@
 
   updateNavButtons();
 
-  if (el.btnComposerPlus) {
-    el.btnComposerPlus.addEventListener("click", async () => {
-      const choice = window.prompt("输入工作区相对路径插入，或留空新建会话", "");
-      if (choice == null) return;
-      const path = choice.trim();
-      if (!path) {
-        clearChatView();
-        el.chatInput.focus();
+  function closeComposerPlusMenu({ focusPlus = false } = {}) {
+    state.composerPlusOpen = false;
+    state.composerPlusMode = "menu";
+    if (el.composerPlusMenu) el.composerPlusMenu.hidden = true;
+    if (el.composerPlusMain) el.composerPlusMain.hidden = false;
+    if (el.composerPlusPicker) el.composerPlusPicker.hidden = true;
+    if (el.btnComposerPlus) el.btnComposerPlus.setAttribute("aria-expanded", "false");
+    if (focusPlus && el.btnComposerPlus) el.btnComposerPlus.focus();
+  }
+
+  function openComposerPlusMenu() {
+    closeAllMenus();
+    state.composerPlusOpen = true;
+    state.composerPlusMode = "menu";
+    state.plusMenuActiveIndex = 0;
+    if (el.composerPlusMain) el.composerPlusMain.hidden = false;
+    if (el.composerPlusPicker) el.composerPlusPicker.hidden = true;
+    if (el.composerPlusMenu) el.composerPlusMenu.hidden = false;
+    if (el.btnComposerPlus) el.btnComposerPlus.setAttribute("aria-expanded", "true");
+    highlightPlusMenuItems();
+  }
+
+  function plusMenuItems() {
+    if (!el.composerPlusMain) return [];
+    return Array.from(el.composerPlusMain.querySelectorAll("[data-plus-action]"));
+  }
+
+  function highlightPlusMenuItems() {
+    const items = plusMenuItems();
+    items.forEach((btn, i) => {
+      btn.classList.toggle("active", i === state.plusMenuActiveIndex);
+    });
+  }
+
+  function showWorkspacePicker() {
+    state.composerPlusMode = "picker";
+    state.pickerPath = "";
+    state.pickerQuery = "";
+    state.pickerActiveIndex = 0;
+    if (el.composerPlusMain) el.composerPlusMain.hidden = true;
+    if (el.composerPlusPicker) el.composerPlusPicker.hidden = false;
+    if (el.pickerSearch) {
+      el.pickerSearch.value = "";
+      el.pickerSearch.focus();
+    }
+    loadWorkspacePicker().catch((err) => alert(err.message));
+  }
+
+  async function loadWorkspacePicker() {
+    if (!el.pickerList) return;
+    const params = new URLSearchParams();
+    const q = (state.pickerQuery || "").trim();
+    if (q) params.set("q", q);
+    else if (state.pickerPath) params.set("path", state.pickerPath);
+    const data = await api(`/v1/workspace/files?${params.toString()}`);
+    state.pickerItems = Array.isArray(data.entries) ? data.entries : [];
+    state.pickerActiveIndex = 0;
+    renderWorkspacePicker();
+  }
+
+  function renderWorkspacePicker() {
+    if (!el.pickerList) return;
+    el.pickerList.innerHTML = "";
+    if (!state.pickerItems.length) {
+      const empty = document.createElement("div");
+      empty.className = "picker-empty";
+      empty.textContent = state.pickerQuery ? "无匹配文件" : "此目录为空";
+      el.pickerList.appendChild(empty);
+      return;
+    }
+    state.pickerItems.forEach((entry, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "picker-item" + (idx === state.pickerActiveIndex ? " active" : "");
+      const kind = document.createElement("span");
+      kind.className = "picker-kind";
+      kind.textContent = entry.type === "dir" ? "文件夹" : "文件";
+      const name = document.createElement("span");
+      name.className = "picker-name";
+      name.textContent = entry.path || entry.name || "";
+      btn.appendChild(kind);
+      btn.appendChild(name);
+      btn.addEventListener("click", () => {
+        if (entry.type === "dir") {
+          state.pickerPath = entry.path || entry.name || "";
+          state.pickerQuery = "";
+          if (el.pickerSearch) el.pickerSearch.value = "";
+          loadWorkspacePicker().catch((err) => alert(err.message));
+        } else {
+          addWorkspacePathChip(entry.path || entry.name || "");
+        }
+      });
+      el.pickerList.appendChild(btn);
+    });
+  }
+
+  async function pickFilesViaBridgeOrInput() {
+    closeComposerPlusMenu();
+    const bridge = window.pywebview && window.pywebview.api;
+    if (bridge && typeof bridge.pick_files === "function") {
+      try {
+        const result = await bridge.pick_files();
+        if (result && result.error) {
+          alert(result.error);
+        }
+        const files = (result && result.files) || [];
+        for (const f of files) {
+          try {
+            await uploadAttachmentPayload({
+              name: f.name,
+              mime: f.mime,
+              data_b64: f.data_b64,
+            });
+          } catch (err) {
+            alert(err.message || String(err));
+          }
+        }
+        const skipped = (result && result.skipped) || [];
+        if (skipped.length) {
+          alert(
+            skipped
+              .map((s) => `${s.name || "文件"}：${s.reason || "已跳过"}`)
+              .join("\n")
+          );
+        }
+        return;
+      } catch (err) {
+        alert(err.message || String(err));
         return;
       }
-      const cur = el.chatInput.value;
-      el.chatInput.value = cur ? `${cur}\n${path}` : path;
-      autosizeInput();
-      el.chatInput.focus();
+    }
+    if (el.composerFileInput) {
+      el.composerFileInput.value = "";
+      el.composerFileInput.click();
+    }
+  }
+
+  async function addProjectFolder() {
+    closeComposerPlusMenu();
+    const bridge = window.pywebview && window.pywebview.api;
+    if (bridge && typeof bridge.pick_folder === "function") {
+      try {
+        const folder = await bridge.pick_folder();
+        if (!folder) return;
+        await api("/v1/projects", {
+          method: "POST",
+          body: JSON.stringify({ path: folder }),
+        });
+        await refreshStatus();
+        await refreshProjects();
+        alert("已添加并切换项目文件夹");
+        return;
+      } catch (err) {
+        alert(err.message || String(err));
+        return;
+      }
+    }
+    // 浏览器模式：露出侧边栏工作区输入
+    if (el.workdirEditor) {
+      el.workdirEditor.hidden = false;
+      if (el.workdirInput) el.workdirInput.focus();
+    }
+  }
+
+  async function runPlusAction(action) {
+    if (action === "attach-files") {
+      await pickFilesViaBridgeOrInput();
+      return;
+    }
+    if (action === "attach-workspace") {
+      if (!state.composerPlusOpen) openComposerPlusMenu();
+      showWorkspacePicker();
+      return;
+    }
+    if (action === "add-folder") {
+      await addProjectFolder();
+      return;
+    }
+    if (action === "new-session") {
+      closeComposerPlusMenu();
+      clearChatView();
+      clearPendingAttachments();
+      if (el.chatInput) el.chatInput.focus();
+    }
+  }
+
+  if (el.btnComposerPlus) {
+    el.btnComposerPlus.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (state.composerPlusOpen) closeComposerPlusMenu({ focusPlus: true });
+      else openComposerPlusMenu();
+    });
+  }
+
+  if (el.composerPlusMain) {
+    el.composerPlusMain.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-plus-action]");
+      if (!btn) return;
+      runPlusAction(btn.getAttribute("data-plus-action")).catch((err) => alert(err.message));
+    });
+  }
+
+  if (el.pickerBack) {
+    el.pickerBack.addEventListener("click", () => {
+      if (state.pickerQuery) {
+        state.pickerQuery = "";
+        if (el.pickerSearch) el.pickerSearch.value = "";
+        loadWorkspacePicker().catch((err) => alert(err.message));
+        return;
+      }
+      if (state.pickerPath) {
+        const parts = state.pickerPath.split("/").filter(Boolean);
+        parts.pop();
+        state.pickerPath = parts.join("/");
+        loadWorkspacePicker().catch((err) => alert(err.message));
+        return;
+      }
+      state.composerPlusMode = "menu";
+      if (el.composerPlusPicker) el.composerPlusPicker.hidden = true;
+      if (el.composerPlusMain) el.composerPlusMain.hidden = false;
+      state.plusMenuActiveIndex = 0;
+      highlightPlusMenuItems();
+      if (el.btnComposerPlus) el.btnComposerPlus.focus();
+    });
+  }
+
+  if (el.pickerSearch) {
+    let pickerTimer = null;
+    el.pickerSearch.addEventListener("input", () => {
+      clearTimeout(pickerTimer);
+      pickerTimer = setTimeout(() => {
+        state.pickerQuery = el.pickerSearch.value || "";
+        loadWorkspacePicker().catch((err) => alert(err.message));
+      }, 160);
+    });
+  }
+
+  if (el.composerFileInput) {
+    el.composerFileInput.addEventListener("change", async () => {
+      try {
+        await uploadSelectedFiles(el.composerFileInput.files);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        el.composerFileInput.value = "";
+      }
+    });
+  }
+
+  // 拖放上传
+  if (el.chatForm) {
+    const setDrag = (on) => el.chatForm.classList.toggle("drag-over", on);
+    el.chatForm.addEventListener("dragenter", (ev) => {
+      ev.preventDefault();
+      setDrag(true);
+    });
+    el.chatForm.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      setDrag(true);
+    });
+    el.chatForm.addEventListener("dragleave", (ev) => {
+      if (!el.chatForm.contains(ev.relatedTarget)) setDrag(false);
+    });
+    el.chatForm.addEventListener("drop", async (ev) => {
+      ev.preventDefault();
+      setDrag(false);
+      const files = ev.dataTransfer && ev.dataTransfer.files;
+      if (files && files.length) {
+        try {
+          await uploadSelectedFiles(files);
+        } catch (err) {
+          alert(err.message);
+        }
+      }
+    });
+  }
+
+  // 剪贴板粘贴图片/文件
+  if (el.chatInput) {
+    el.chatInput.addEventListener("paste", async (ev) => {
+      const items = ev.clipboardData && ev.clipboardData.items;
+      if (!items || !items.length) return;
+      const files = [];
+      for (const item of items) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (!files.length) return;
+      ev.preventDefault();
+      try {
+        await uploadSelectedFiles(files);
+      } catch (err) {
+        alert(err.message);
+      }
     });
   }
 

@@ -6,8 +6,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from lingshu.attachments import content_to_text_only, looks_like_vision_unsupported
 from lingshu.config import Settings
-from lingshu.llm import ChatResult, LLMClient, ToolCall
+from lingshu.llm import ChatResult, LLMClient, LLMError, ToolCall
 from lingshu.prompts import SYSTEM_PROMPT
 from lingshu.redact import redact_text
 from lingshu.session import SessionLog
@@ -69,15 +70,31 @@ class Agent:
         *,
         on_text: OnText | None = None,
         on_tool: OnTool | None = None,
+        model_content: Any = None,
+        display_text: str | None = None,
+        event_extra: dict[str, Any] | None = None,
     ) -> AgentResult:
-        self.messages.append({"role": "user", "content": user_text})
+        """向模型提问。
+
+        - ``user_text``：默认用户文本（CLI / 旧调用方不变）。
+        - ``model_content``：可选，发给模型的 content（str 或多模态 parts）。
+        - ``display_text``：写入事件/会话日志的展示文本（默认 ``user_text``）。
+        - ``event_extra``：并入 user 事件 payload（如 attachments / workspace_paths）。
+        """
+        content = user_text if model_content is None else model_content
+        shown = user_text if display_text is None else display_text
+        self.messages.append({"role": "user", "content": content})
         if self.session:
-            self.session.write("user", user_text)
-        self._emit("user", {"text": user_text})
+            self.session.write("user", shown if isinstance(shown, str) else str(shown))
+        payload: dict[str, Any] = {"text": shown}
+        if event_extra:
+            payload.update(event_extra)
+        self._emit("user", payload)
 
         tools = self.registry.schemas()
         trace: list[str] = []
         final = ""
+        vision_fallback_done = False
 
         for step in range(1, self.settings.max_iterations + 1):
             self._raise_if_cancelled()
@@ -87,7 +104,31 @@ class Agent:
                     on_text(piece)
                 self._emit("delta", {"text": piece})
 
-            result: ChatResult = self.llm.chat(self.messages, tools, on_text=_stream)
+            try:
+                result: ChatResult = self.llm.chat(self.messages, tools, on_text=_stream)
+            except LLMError as exc:
+                # 多模态图片被拒：把最后一条 user content 压成纯文本后重试一次
+                if (
+                    not vision_fallback_done
+                    and looks_like_vision_unsupported(exc)
+                    and self.messages
+                    and self.messages[-1].get("role") == "user"
+                    and isinstance(self.messages[-1].get("content"), list)
+                ):
+                    vision_fallback_done = True
+                    self.messages[-1] = {
+                        "role": "user",
+                        "content": content_to_text_only(
+                            self.messages[-1]["content"],
+                            vision_unsupported_note=True,
+                        ),
+                    }
+                    self._emit(
+                        "notice",
+                        {"text": "当前模型不支持图片输入，已自动改为纯文本重试。"},
+                    )
+                    continue
+                raise
             self._raise_if_cancelled()
             if result.tool_calls:
                 # 先跑完本轮全部 tool_result，再检查中断，避免留下半截 tool_calls
