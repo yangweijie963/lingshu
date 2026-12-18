@@ -34,11 +34,11 @@ PAIR_FREE_ATTEMPTS = 5
 PAIR_MAX_BACKOFF = 300.0
 MAX_MODEL_LEN = 200
 
-# 三档审批语义（帮我批准 = 安全规则自动放行，不是模型逐条审查）
+# 三档审批语义；中间档对外称「按规则放行」（规则自动放行，不是 Codex 式逐条自动审查）
 APPROVAL_MODE_HELP = {
     "ask": "写入文件与高风险命令均需你批准",
     "approve_for_me": (
-        "按安全规则自动放行工作区写入与低风险命令；"
+        "按规则放行：按安全规则自动放行工作区写入与低风险命令；"
         "判定为高风险的 shell 仍需你批准。不是模型逐条自动审查。"
     ),
     "full": "不再询问确认，可执行允许范围内的文件与命令",
@@ -181,7 +181,7 @@ class LingshuHub:
         self._pair_locked_until: dict[str, float] = {}
         self.threads_path = threads_path or (self.pairing.path.parent / "threads.json")
         self.projects = projects or ProjectStore(path=self.pairing.path.parent / "projects.json")
-        # 审批模式：ask / approve_for_me / full
+        # 审批模式：ask / approve_for_me（对外「按规则放行」） / full
         # approve_for_me = 按 safety 规则自动放行写入与低风险命令（非模型自动审查）
         self.approval_mode = "ask"
         self.reasoning_effort = "medium"
@@ -726,12 +726,12 @@ class LingshuHub:
     def set_approval_mode(self, mode: str) -> dict[str, Any]:
         """设置审批档位。
 
-        - ask：confirm_writes=True，auto_approve=False（写入与高风险 shell 均询问）
-        - approve_for_me：confirm_writes=False，auto_approve=False
+        - ask（请求批准）：confirm_writes=True，auto_approve=False
+        - approve_for_me（按规则放行）：confirm_writes=False，auto_approve=False
           （写入与低风险命令按 safety 规则自动放行；needs_confirm 的 shell 仍询问）
-        - full：auto_approve=True（全部自动放行）
+        - full（完全访问）：auto_approve=True（全部自动放行）
 
-        「帮我批准」是规则自动放行，不是模型对每条工具调用做自动审查。
+        中间档对外不得称为「帮我批准」；该名称仅留给真正的逐条自动审查。
         """
         mode = (mode or "").strip()
         if mode not in {"ask", "approve_for_me", "full"}:

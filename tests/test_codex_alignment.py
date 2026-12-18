@@ -167,7 +167,7 @@ def test_ask_mode_confirms_file_writes(tmp_path: Path) -> None:
 
 
 def test_approve_for_me_auto_allows_writes_but_confirms_risky_shell(tmp_path: Path) -> None:
-    """帮我批准：写入自动放行；needs_confirm 的 shell 仍询问（规则自动放行，非模型审查）。"""
+    """按规则放行（approve_for_me）：写入自动放行；needs_confirm 的 shell 仍询问。"""
     from lingshu.tools.shell import _run_shell
 
     called = {"n": 0}
@@ -237,8 +237,11 @@ def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
     assert "btn-interrupt" not in html
     assert "btn-footer-connection" not in html
     assert "btn-theme-toggle" not in html
-    assert "请求批准" in html and "帮我批准" in html and "完全访问" in html
-    assert 'value="ask">帮我批准' not in html
+    assert "请求批准" in html and "按规则放行" in html and "完全访问" in html
+    assert "帮我批准" not in html
+    assert "帮我批准" not in js
+    assert 'value="ask">按规则放行' not in html
+    assert 'value="approve_for_me"' in html and ">按规则放行<" in html.replace("\n", "")
     assert "btn-open-settings" in html
     assert "activity-panel" in html
     assert "command-palette" in html

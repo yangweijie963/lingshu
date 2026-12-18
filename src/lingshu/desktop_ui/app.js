@@ -2434,13 +2434,15 @@
         break;
       case "show-status": {
         const s = state.status || {};
-        const mode = s.approval_mode || (s.auto_approve ? "full" : "ask");
+        const modeKey = s.approval_mode || (s.auto_approve ? "full" : "ask");
+        const modeLabel =
+          modeKey === "full" ? "完全访问" : modeKey === "approve_for_me" ? "按规则放行" : "请求批准";
         const modeHelp = s.approval_mode_help ? `\n说明：${s.approval_mode_help}` : "";
         showHelp(
           "工作区状态",
           `工作目录：${s.workdir || "—"}\n模型：${s.model || "—"}${s.mock ? "（mock）" : ""}\nAPI Key：${
             s.has_api_key ? "已配置" : "未配置"
-          }\n审批模式：${mode}${modeHelp}\n手机设备：${s.device_count || 0} 台`
+          }\n审批模式：${modeLabel}${modeHelp}\n手机设备：${s.device_count || 0} 台`
         );
         break;
       }
@@ -3420,7 +3422,7 @@
         if (mode === "approve_for_me") {
           showToast(
             (data && data.approval_mode_help) ||
-              "帮我批准：按安全规则自动放行写入与低风险命令；高风险命令仍会询问。不是模型逐条审查。"
+              "按规则放行：按安全规则自动放行写入与低风险命令；高风险命令仍会询问。不是模型逐条审查。"
           );
         }
       } catch (err) {
