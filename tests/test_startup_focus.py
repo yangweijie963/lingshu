@@ -42,7 +42,11 @@ def test_bootstrap_failure_surfaces_error_near_composer() -> None:
     # 启动失败时除 top-meta 外，还要在 composer 区域给出中文提示
     assert "el.composerHint.textContent = msg" in js
     assert "el.chatInput.placeholder = msg" in js
-    catch = js[js.rindex("bootstrap().catch") :]
+    # bootstrap().then(...).catch(...) 或 bootstrap().catch(...)
+    idx = js.rfind("bootstrap()")
+    assert idx >= 0
+    catch = js[idx:]
     assert "启动失败" in catch
     assert "topMeta" in catch
     assert "composerHint" in catch
+    assert ".catch(" in catch

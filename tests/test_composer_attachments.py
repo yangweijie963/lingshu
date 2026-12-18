@@ -140,11 +140,12 @@ def test_ui_codex_dedupe_and_cancel_does_not_chain_folder() -> None:
     ]
     assert "pick_folder" not in pick_fn
 
-    # 侧栏：保留新聊天 / 项目+ / 手机遥控 / 主题；去掉资料库、代码审查、更多、品牌下拉
+    # 侧栏：保留新聊天 / 项目+ / 设置；手机遥控与主题收口到设置；去掉资料库等
     assert 'id="btn-new-thread"' in html
     assert 'id="btn-add-project"' in html
-    assert 'id="btn-footer-connection"' in html
-    assert 'id="btn-theme-toggle"' in html
+    assert 'id="btn-open-settings"' in html
+    assert 'id="btn-footer-connection"' not in html
+    assert 'id="btn-theme-toggle"' not in html
     assert 'id="brand-mark"' in html
     assert 'id="btn-nav-library"' not in html
     assert 'id="btn-nav-review"' not in html
@@ -157,26 +158,30 @@ def test_ui_codex_dedupe_and_cancel_does_not_chain_folder() -> None:
     assert 'id="btn-menu-theme"' not in html
     assert 'id="btn-menu-refresh"' not in html
 
-    # 菜单去重
+    # 菜单：保留 Codex 风格项；删除已确认不该出现的重复/假项
     assert 'data-action="switch-workdir"' not in html
     assert 'data-action="phone-pair"' not in html
     assert 'data-action="toggle-theme"' not in html
-    assert 'data-action="refresh-workspace"' in html
+    assert 'data-action="refresh-workspace"' not in html
     assert 'data-action="open-review"' in html
-    assert 'data-action="help-plugins"' in html
+    assert 'data-action="help-plugins"' not in html
+    assert 'data-action="open-settings"' in html
+    assert 'data-action="help-shortcuts"' in html
+    assert 'data-menu="window"' in html
 
     # 项目 + 走原生文件夹对话框
     assert "addProjectFolderFromSidebar" in js
     assert "pick_folder" in js[js.index("async function addProjectFolderFromSidebar()") :]
 
-    # 帮助 → 已启用工具与插件：仅对话框，不打开插件页
-    help_case = js[js.index('case "help-plugins"') : js.index('case "help-status"')]
-    assert "showHelp(" in help_case
-    assert "openTab(" not in help_case
+    # 帮助菜单已移除「已启用工具与插件 / 工作区与连接信息」
+    assert 'case "help-plugins"' not in js
+    assert 'case "help-status"' not in js
 
-    # 插件页不再放手机遥控卡片
-    plugins_fn = js[js.index("function renderPlugins()") : js.index("function termAppend")]
-    assert "手机遥控" not in plugins_fn
+    # 插件入口与说明页已移除（不再保留假的说明页）
+    assert 'id="btn-nav-plugins"' not in html
+    assert 'id="page-plugins"' not in html
+    assert "内置工具说明" not in js
+    assert "openTab(\"plugins\"" not in js
 
 
 # ---------- attachments API ----------
@@ -566,7 +571,10 @@ def test_open_desktop_window_registers_js_api(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setitem(__import__("sys").modules, "webview", fake)
     open_desktop_window("http://127.0.0.1:9/app/")
     assert "js_api" in captured["kwargs"]
-    assert isinstance(captured["kwargs"]["js_api"], DesktopBridge)
+    bridge = captured["kwargs"]["js_api"]
+    assert isinstance(bridge, DesktopBridge)
+    assert bridge._ui_url == "http://127.0.0.1:9/app/"
+    assert hasattr(bridge, "new_window")
 
 
 def test_version_bumped_to_0_5_4() -> None:

@@ -100,6 +100,8 @@ class Agent:
             self._raise_if_cancelled()
 
             def _stream(piece: str) -> None:
+                # 流式输出中也检查中断，避免数字/长文要等整段结束才停
+                self._raise_if_cancelled()
                 if on_text:
                     on_text(piece)
                 self._emit("delta", {"text": piece})

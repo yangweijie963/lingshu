@@ -45,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self) -> None:
         # 同伴协议不依赖浏览器 CORS；不返回 Access-Control-Allow-Origin: *
-        self._send(204, b"", extra={"Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS"}, cors=False)
+        self._send(204, b"", extra={"Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS"}, cors=False)
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -140,7 +140,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"threads": hub.list_threads()})
             return
         if path == "/v1/workspace/diff":
-            self._json(200, hub.workspace_diff())
+            scope = (qs.get("scope") or ["unstaged"])[0]
+            payload = hub.workspace_diff(scope=str(scope or "unstaged"))
+            blob = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._send(
+                200,
+                blob,
+                extra={
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "no-store",
+                },
+            )
             return
         if path == "/v1/projects":
             self._json(200, hub.list_projects())
@@ -166,6 +176,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(exc)})
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})
+            return
+        if path.startswith("/v1/threads/") and path.endswith("/sidechat/events"):
+            tid = path.split("/")[3]
+            raw_after = (qs.get("after") or ["0"])[0]
+            try:
+                after = int(raw_after or 0)
+            except (TypeError, ValueError):
+                self._json(400, {"error": "after 必须是整数"})
+                return
+            payload = hub.wait_sidechat_events(tid, after)
+            if payload is None:
+                self._json(404, {"error": "会话不存在"})
+                return
+            self._json(200, payload)
+            return
+        if path.startswith("/v1/threads/") and path.endswith("/sidechat"):
+            tid = path.split("/")[3]
+            data = hub.get_sidechat(tid)
+            if data is None:
+                self._json(404, {"error": "会话不存在"})
+                return
+            self._json(200, data)
             return
         if path.startswith("/v1/threads/") and path.endswith("/events"):
             tid = path.split("/")[3]
@@ -230,6 +262,15 @@ class Handler(BaseHTTPRequestHandler):
                 title = str(body.get("title") or "")
                 self._json(201, hub.create_thread(title))
                 return
+            if path.startswith("/v1/threads/") and path.endswith("/sidechat/messages"):
+                tid = path.split("/")[3]
+                text = str(body.get("text") or body.get("content") or "")
+                self._json(202, hub.post_sidechat(tid, text))
+                return
+            if path.startswith("/v1/threads/") and path.endswith("/sidechat/clear"):
+                tid = path.split("/")[3]
+                self._json(200, hub.clear_sidechat(tid))
+                return
             if path.startswith("/v1/threads/") and path.endswith("/messages"):
                 tid = path.split("/")[3]
                 text = str(body.get("text") or body.get("content") or "")
@@ -246,6 +287,29 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/v1/threads/") and path.endswith("/interrupt"):
                 tid = path.split("/")[3]
                 self._json(200, hub.interrupt_thread(tid))
+                return
+            if "/queue/" in path and path.endswith("/steer") and path.startswith("/v1/threads/"):
+                parts = path.split("/")
+                # /v1/threads/{tid}/queue/{qid}/steer
+                tid, qid = parts[3], parts[5]
+                self._json(200, hub.steer_queue_item(tid, qid))
+                return
+            if path == "/v1/workspace/git":
+                action = str(body.get("action") or "").strip()
+                paths = body.get("paths") or []
+                if not isinstance(paths, list):
+                    self._json(400, {"error": "paths 必须是数组"})
+                    return
+                hunk = body.get("hunk")
+                hunk_s = str(hunk) if isinstance(hunk, str) else None
+                self._json(
+                    200,
+                    hub.workspace_git(
+                        action=action,
+                        paths=[str(p) for p in paths],
+                        hunk=hunk_s,
+                    ),
+                )
                 return
             if path.startswith("/v1/approvals/"):
                 aid = path.split("/")[3]
@@ -318,10 +382,84 @@ class Handler(BaseHTTPRequestHandler):
                         self._json(400, {"error": "auto_approve 必须是 JSON 布尔"})
                         return
                     self.server.hub.set_auto_approve(flag)
+                if "approval_mode" in body:
+                    mode = body.get("approval_mode")
+                    if not isinstance(mode, str):
+                        self._json(400, {"error": "approval_mode 必须是字符串"})
+                        return
+                    self.server.hub.set_approval_mode(mode)
+                if "reasoning_effort" in body:
+                    effort = body.get("reasoning_effort")
+                    if not isinstance(effort, str):
+                        self._json(400, {"error": "reasoning_effort 必须是字符串"})
+                        return
+                    self.server.hub.set_reasoning_effort(effort)
+                if "theme" in body:
+                    theme = body.get("theme")
+                    if not isinstance(theme, str):
+                        self._json(400, {"error": "theme 必须是字符串"})
+                        return
+                    self.server.hub.set_theme(theme)
+                if "base_url" in body:
+                    base_url = body.get("base_url")
+                    if not isinstance(base_url, str) or not base_url.strip():
+                        self._json(400, {"error": "base_url 必须是非空字符串"})
+                        return
+                    self.server.hub.settings.base_url = base_url.strip().rstrip("/")
+                if "api_key" in body:
+                    api_key = body.get("api_key")
+                    if not isinstance(api_key, str) or not api_key.strip():
+                        self._json(400, {"error": "api_key 必须是非空字符串"})
+                        return
+                    self.server.hub.settings.api_key = api_key.strip()
                 self._json(200, self.server.hub.status())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})
             return
+        if path.startswith("/v1/threads/") and "/queue/" in path:
+            parts = path.split("/")
+            # /v1/threads/{tid}/queue/{qid}
+            if len(parts) >= 6:
+                tid, qid = parts[3], parts[5]
+                try:
+                    if "text" not in body or not isinstance(body.get("text"), str):
+                        self._json(400, {"error": "缺少 text 字符串"})
+                        return
+                    self._json(200, self.server.hub.update_queue_item(tid, qid, text=body["text"]))
+                except KeyError:
+                    self._json(404, {"error": "对象不存在"})
+                return
+        if path.startswith("/v1/threads/"):
+            tid = path.split("/")[3]
+            fields = {}
+            for key in ("title", "pinned", "archived", "unread", "draft"):
+                if key in body:
+                    fields[key] = body.get(key)
+            try:
+                self._json(200, self.server.hub.update_thread(tid, **fields))
+            except KeyError:
+                self._json(404, {"error": "会话不存在"})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+            return
+        self._json(404, {"error": "未知接口"})
+
+    def do_DELETE(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        token = self._extract_token()
+        if not token or not self.server.hub.check_token(token):
+            self._json(401, {"error": "配对口令无效"}, auth=False)
+            return
+        if path.startswith("/v1/threads/") and "/queue/" in path:
+            parts = path.split("/")
+            if len(parts) >= 6:
+                tid, qid = parts[3], parts[5]
+                try:
+                    self._json(200, self.server.hub.delete_queue_item(tid, qid))
+                except KeyError:
+                    self._json(404, {"error": "对象不存在"})
+                return
         self._json(404, {"error": "未知接口"})
 
     def _serve_desktop(self, request_path: str) -> None:
