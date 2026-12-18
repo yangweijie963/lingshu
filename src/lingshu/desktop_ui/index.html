@@ -174,10 +174,29 @@
 
         <div class="composer-dock">
           <form id="chat-form" class="composer">
+            <div id="composer-attachments" class="composer-attachments" hidden></div>
             <textarea id="chat-input" rows="1" placeholder="和 灵枢 一起工作" disabled></textarea>
             <div class="composer-toolbar">
               <div class="composer-left">
-                <button type="button" class="icon-btn" id="btn-composer-plus" title="快捷">+</button>
+                <div class="composer-plus-wrap" id="composer-plus-wrap">
+                  <button type="button" class="icon-btn" id="btn-composer-plus" title="快捷" aria-haspopup="menu" aria-expanded="false">+</button>
+                  <div id="composer-plus-menu" class="composer-plus-menu" role="menu" hidden>
+                    <div id="composer-plus-main" class="composer-plus-main">
+                      <button type="button" role="menuitem" data-plus-action="attach-files">文件和图片…</button>
+                      <button type="button" role="menuitem" data-plus-action="attach-workspace">引用工作区文件…</button>
+                      <button type="button" role="menuitem" data-plus-action="add-folder">添加项目文件夹…</button>
+                      <div class="menu-sep" role="separator"></div>
+                      <button type="button" role="menuitem" data-plus-action="new-session">新建会话</button>
+                    </div>
+                    <div id="composer-plus-picker" class="composer-plus-picker" hidden>
+                      <div class="picker-head">
+                        <button type="button" class="icon-btn tiny" id="picker-back" title="返回">←</button>
+                        <input type="search" id="picker-search" placeholder="搜索或浏览工作区…" autocomplete="off" />
+                      </div>
+                      <div id="picker-list" class="picker-list"></div>
+                    </div>
+                  </div>
+                </div>
                 <select id="approve-mode" class="approve-select" title="审批模式">
                   <option value="ask">帮我批准</option>
                   <option value="auto">自动批准</option>
@@ -192,6 +211,7 @@
               </div>
             </div>
           </form>
+          <input type="file" id="composer-file-input" multiple hidden />
           <p class="composer-hint muted" id="composer-hint"></p>
         </div>
       </div>

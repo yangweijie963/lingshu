@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from lingshu.attachments import is_valid_attachment_id, load_attachment, store_attachment
 from lingshu.hub import LingshuHub, PairLockedError, local_ipv4
 from lingshu.resources import get_desktop_ui_dir
 
 _MAX_BODY = 1_000_000
+_MAX_ATTACHMENT_BODY = 15_000_000
 _UI_COOKIE = "lingshu_ui"
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -88,6 +90,33 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error": err}, auth=False, cors=False)
                 return
             self._json(200, hub.desktop_bootstrap(), auth=False, cors=False)
+            return
+
+        # 附件缩略图：<img> 无法带自定义头，允许本机 UI cookie 或常规口令
+        if path.startswith("/v1/attachments/"):
+            if not self._authorized_for_attachment():
+                return
+            aid = path.split("/")[3]
+            if not is_valid_attachment_id(aid):
+                self._json(400, {"error": "附件 id 无效"})
+                return
+            try:
+                meta, data = load_attachment(aid)
+            except FileNotFoundError:
+                self._json(404, {"error": "附件不存在"})
+                return
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            mime = str(meta.get("mime") or "application/octet-stream")
+            self._send(
+                200,
+                data,
+                extra={
+                    "Content-Type": mime,
+                    "Cache-Control": "private, max-age=3600",
+                },
+            )
             return
 
         if not self._authorized():
@@ -165,8 +194,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
+        # 仅附件上传放宽到约 15MB；其余接口仍 1MB
+        max_body = _MAX_ATTACHMENT_BODY if path == "/v1/attachments" else _MAX_BODY
         try:
-            body = self._read_json()
+            body = self._read_json(max_body=max_body)
         except BodyTooLarge:
             self._json(413, {"error": "请求体过大"}, auth=False)
             return
@@ -185,6 +216,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return
         try:
+            if path == "/v1/attachments":
+                name = str(body.get("name") or "file")
+                mime = str(body.get("mime") or "application/octet-stream")
+                data_b64 = str(body.get("data_b64") or "")
+                if not data_b64:
+                    self._json(400, {"error": "缺少 data_b64"})
+                    return
+                meta = store_attachment(name=name, mime=mime, data_b64=data_b64)
+                self._json(201, meta)
+                return
             if path == "/v1/threads":
                 title = str(body.get("title") or "")
                 self._json(201, hub.create_thread(title))
@@ -192,7 +233,15 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/v1/threads/") and path.endswith("/messages"):
                 tid = path.split("/")[3]
                 text = str(body.get("text") or body.get("content") or "")
-                self._json(202, hub.post_message(tid, text))
+                self._json(
+                    202,
+                    hub.post_message(
+                        tid,
+                        text,
+                        attachments=body.get("attachments"),
+                        workspace_paths=body.get("workspace_paths"),
+                    ),
+                )
                 return
             if path.startswith("/v1/threads/") and path.endswith("/interrupt"):
                 tid = path.split("/")[3]
@@ -385,14 +434,27 @@ class Handler(BaseHTTPRequestHandler):
         self._json(401, {"error": "配对口令无效"}, auth=False)
         return False
 
-    def _read_json(self) -> dict[str, Any]:
+    def _authorized_for_attachment(self) -> bool:
+        """附件 GET：常规口令，或本机桌面 UI cookie（供 <img> 缩略图）。"""
+        token = self._extract_token()
+        if token and self.server.hub.check_token(token):
+            return True
+        if self._is_localhost():
+            cookie = self._cookie_value(_UI_COOKIE)
+            if cookie and secrets.compare_digest(cookie, self.server.ui_session):
+                return True
+        self._json(401, {"error": "配对口令无效"}, auth=False)
+        return False
+
+    def _read_json(self, *, max_body: int | None = None) -> dict[str, Any]:
+        limit = _MAX_BODY if max_body is None else int(max_body)
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return {}
         if length <= 0:
             return {}
-        if length > _MAX_BODY:
+        if length > limit:
             raise BodyTooLarge
         raw = self.rfile.read(length)
         try:

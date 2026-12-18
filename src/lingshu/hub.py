@@ -13,6 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from lingshu.agent import Agent, AgentInterrupted
+from lingshu.attachments import (
+    build_message_content,
+    content_to_text_only,
+    normalize_attachment_refs,
+    normalize_workspace_paths,
+)
 from lingshu.config import Settings
 from lingshu.llm import LLMClient, LLMError, OpenAICompatClient, scripted_write_hello
 from lingshu.pairing import PairingStore
@@ -20,7 +26,7 @@ from lingshu.projects import ProjectStore
 from lingshu.prompts import SYSTEM_PROMPT
 from lingshu.redact import redact_text
 from lingshu.workspace_diff import collect_workspace_diff
-from lingshu.workspace_fs import list_workspace, read_workspace_file
+from lingshu.workspace_fs import list_workspace, read_workspace_file, resolve_under
 
 
 PAIR_FREE_ATTEMPTS = 5
@@ -390,24 +396,47 @@ class LingshuHub:
             "cwd": str(self.settings.workdir),
         }
 
-    def post_message(self, tid: str, text: str) -> dict[str, Any]:
+    def post_message(
+        self,
+        tid: str,
+        text: str,
+        *,
+        attachments: Any = None,
+        workspace_paths: Any = None,
+    ) -> dict[str, Any]:
         text = (text or "").strip()
-        if not text:
+        att_ids = normalize_attachment_refs(attachments)
+        ws_paths = normalize_workspace_paths(workspace_paths)
+        # 校验工作区路径（越界 → ValueError → 400）
+        for rel in ws_paths:
+            path = resolve_under(self.settings.workdir, rel)
+            if not path.exists():
+                raise ValueError(f"工作区路径不存在：{rel}")
+        if not text and not att_ids and not ws_paths:
             raise ValueError("消息不能为空")
         if not self.mock and not self.settings.has_api_key:
             raise ValueError("电脑端尚未配置 API Key")
         state = self._get(tid)
         if state is None:
             raise KeyError(tid)
+        title_src = text
+        if not title_src and ws_paths:
+            title_src = f"@{ws_paths[0]}"
+        if not title_src and att_ids:
+            title_src = "附件"
         with state.lock:
             if state.status in {"running", "waiting_approval"}:
                 raise RuntimeError("该会话正在执行任务，请稍候")
             state.cancel.clear()
             state.status = "running"
             if state.title in {"新会话", ""}:
-                state.title = text[:40]
+                state.title = (title_src or "新会话")[:40]
         self._persist_threads()
-        worker = threading.Thread(target=self._run_ask, args=(state, text), daemon=True)
+        worker = threading.Thread(
+            target=self._run_ask,
+            args=(state, text, att_ids, ws_paths),
+            daemon=True,
+        )
         worker.start()
         return self._thread_summary(state)
 
@@ -439,10 +468,37 @@ class LingshuHub:
         pending.event.set()
         return {"id": pending.id, "allowed": pending.allowed}
 
-    def _run_ask(self, state: ThreadState, text: str) -> None:
+    def _run_ask(
+        self,
+        state: ThreadState,
+        text: str,
+        attachment_ids: list[str] | None = None,
+        workspace_paths: list[str] | None = None,
+    ) -> None:
         try:
             agent = self._agent_for(state)
-            agent.ask(text)
+            att_ids = list(attachment_ids or [])
+            ws_paths = list(workspace_paths or [])
+            if att_ids or ws_paths:
+                model_content, att_metas, ws_ok = build_message_content(
+                    text,
+                    workdir=Path(self.settings.workdir),
+                    attachment_ids=att_ids,
+                    workspace_paths=ws_paths,
+                )
+                event_extra: dict[str, Any] = {}
+                if att_metas:
+                    event_extra["attachments"] = att_metas
+                if ws_ok:
+                    event_extra["workspace_paths"] = ws_ok
+                agent.ask(
+                    text,
+                    model_content=model_content,
+                    display_text=text,
+                    event_extra=event_extra or None,
+                )
+            else:
+                agent.ask(text)
             with state.lock:
                 state.status = "idle"
                 state.cancel.clear()
@@ -528,8 +584,46 @@ class LingshuHub:
             events = list(state.events)
         for ev in events:
             if ev.kind == "user":
-                text = str((ev.payload or {}).get("text") or "")
-                if text:
+                payload = ev.payload or {}
+                text = str(payload.get("text") or "")
+                att_raw = payload.get("attachments") or []
+                ws_raw = payload.get("workspace_paths") or []
+                att_ids: list[str] = []
+                if isinstance(att_raw, list):
+                    for item in att_raw:
+                        if isinstance(item, dict) and item.get("id"):
+                            att_ids.append(str(item["id"]))
+                        elif isinstance(item, str) and item.strip():
+                            att_ids.append(item.strip())
+                ws_paths = [str(p) for p in ws_raw] if isinstance(ws_raw, list) else []
+                if att_ids or ws_paths:
+                    try:
+                        content, _, _ = build_message_content(
+                            text,
+                            workdir=Path(self.settings.workdir),
+                            attachment_ids=att_ids,
+                            workspace_paths=ws_paths,
+                        )
+                        # 重启重建：图片改为纯文本占位，避免把巨大 base64 塞进历史
+                        if isinstance(content, list):
+                            content = content_to_text_only(content)
+                        msgs.append({"role": "user", "content": content})
+                        found = True
+                    except Exception:
+                        # 附件丢失时至少保留展示文本与路径说明
+                        fallback = text
+                        if ws_paths:
+                            fallback = (fallback + "\n" if fallback else "") + "\n".join(
+                                f"@{p}" for p in ws_paths
+                            )
+                        if att_ids:
+                            fallback = (fallback + "\n" if fallback else "") + (
+                                f"[附件 {len(att_ids)} 个，重启后未能完整还原]"
+                            )
+                        if fallback:
+                            msgs.append({"role": "user", "content": fallback})
+                            found = True
+                elif text:
                     msgs.append({"role": "user", "content": text})
                     found = True
             elif ev.kind == "assistant":
