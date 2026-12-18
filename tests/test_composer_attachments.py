@@ -94,6 +94,20 @@ def test_ui_has_popover_and_no_prompt_on_plus() -> None:
     assert "window.confirm" not in js
     assert "promptCustomModel" in js
     assert 'id="model-custom-dialog"' in html
+    # Enter 应确认：#model-custom-form 唯一 type=submit 为确定 (value=ok)
+    form = html[
+        html.index('id="model-custom-form"') : html.index(
+            "</dialog>", html.index('id="model-custom-form"')
+        )
+    ]
+    submit_btns = re.findall(r"<button\b[^>]*\btype=\"submit\"[^>]*>", form)
+    assert len(submit_btns) == 1
+    assert 'value="ok"' in submit_btns[0]
+    assert re.search(
+        r'<button\b[^>]*\btype="button"[^>]*\bid="btn-model-custom-cancel"|'
+        r'<button\b[^>]*\bid="btn-model-custom-cancel"[^>]*\btype="button"',
+        form,
+    )
     assert "openComposerPlusMenu" in js
     assert "closeComposerPlusMenu" in js
     assert "pickFilesAndFolders" in js

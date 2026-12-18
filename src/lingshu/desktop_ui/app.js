@@ -152,6 +152,7 @@
     helpBody: document.getElementById("help-body"),
     modelCustomDialog: document.getElementById("model-custom-dialog"),
     modelCustomInput: document.getElementById("model-custom-input"),
+    btnModelCustomCancel: document.getElementById("btn-model-custom-cancel"),
   };
 
   const KIND_LABEL = {
@@ -1314,6 +1315,14 @@
       if (!dialog.open) dialog.showModal();
       input.focus();
       input.select();
+    });
+  }
+
+  if (el.btnModelCustomCancel) {
+    el.btnModelCustomCancel.addEventListener("click", () => {
+      if (el.modelCustomDialog && el.modelCustomDialog.open) {
+        el.modelCustomDialog.close("cancel");
+      }
     });
   }
 
