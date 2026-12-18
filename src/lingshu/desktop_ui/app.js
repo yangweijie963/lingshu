@@ -74,7 +74,6 @@
     chatForm: document.getElementById("chat-form"),
     btnNew: document.getElementById("btn-new-thread"),
     btnWorkdir: document.getElementById("btn-workdir"),
-    btnConnection: document.getElementById("btn-connection"),
     btnFooterConnection: document.getElementById("btn-footer-connection"),
     btnInterrupt: document.getElementById("btn-interrupt"),
     btnRefreshDiff: document.getElementById("btn-refresh-diff"),
@@ -102,16 +101,11 @@
     emptyState: document.getElementById("empty-state"),
     emptyTitle: document.getElementById("empty-title"),
     workdirEditor: document.getElementById("workdir-editor"),
-    btnShowWorkdir: document.getElementById("btn-show-workdir"),
     btnToggleSidebar: document.getElementById("btn-toggle-sidebar"),
     btnToggleReview: document.getElementById("btn-toggle-review"),
     btnCloseReview: document.getElementById("btn-close-review"),
     btnNavBack: document.getElementById("btn-nav-back"),
     btnNavForward: document.getElementById("btn-nav-forward"),
-    btnBrand: document.getElementById("btn-brand"),
-    brandMenu: document.getElementById("brand-menu"),
-    brandWorkdir: document.getElementById("brand-workdir"),
-    brandProjectList: document.getElementById("brand-project-list"),
     brandWrap: document.querySelector(".brand-wrap"),
     reviewSummary: document.getElementById("review-summary"),
     diffViewStats: document.getElementById("diff-view-stats"),
@@ -125,13 +119,7 @@
     searchInput: document.getElementById("search-input"),
     btnNotify: document.getElementById("btn-notify"),
     btnAddProject: document.getElementById("btn-add-project"),
-    btnNavLibrary: document.getElementById("btn-nav-library"),
-    btnNavReview: document.getElementById("btn-nav-review"),
     btnNavPlugins: document.getElementById("btn-nav-plugins"),
-    btnNavMore: document.getElementById("btn-nav-more"),
-    moreMenu: document.getElementById("more-menu"),
-    btnMenuTheme: document.getElementById("btn-menu-theme"),
-    btnMenuRefresh: document.getElementById("btn-menu-refresh"),
     btnComposerPlus: document.getElementById("btn-composer-plus"),
     composerPlusWrap: document.getElementById("composer-plus-wrap"),
     composerPlusMenu: document.getElementById("composer-plus-menu"),
@@ -1538,12 +1526,7 @@
 
   function renderPlugins() {
     if (!el.pluginsPanel) return;
-    const devices = (state.status && state.status.device_count) || 0;
     el.pluginsPanel.innerHTML = `
-      <div class="plugin-card">
-        <h3>手机遥控</h3>
-        <p>当前已连接 ${devices} 台设备。可在左下角扫码配对。</p>
-      </div>
       <div class="plugin-card">
         <h3>内置工具</h3>
         <p>灵枢已启用的工作区能力：</p>
@@ -1825,10 +1808,6 @@
     document.querySelectorAll(".menu-dropdown").forEach((n) => {
       n.hidden = true;
     });
-    if (el.brandMenu) el.brandMenu.hidden = true;
-    if (el.brandWrap) el.brandWrap.classList.remove("open");
-    if (el.btnBrand) el.btnBrand.setAttribute("aria-expanded", "false");
-    if (el.moreMenu) el.moreMenu.hidden = true;
   }
 
   function openMenu(name) {
@@ -1839,53 +1818,6 @@
     state.openMenu = name;
     root.classList.add("open");
     dd.hidden = false;
-  }
-
-  function renderBrandProjects() {
-    if (!el.brandProjectList) return;
-    el.brandProjectList.innerHTML = "";
-    const list = (state.projectsCache || []).slice(0, 8);
-    if (!list.length) {
-      const empty = document.createElement("div");
-      empty.className = "muted";
-      empty.style.padding = "6px 10px";
-      empty.textContent = "暂无最近项目";
-      el.brandProjectList.appendChild(empty);
-      return;
-    }
-    for (const p of list) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.title = p.path;
-      btn.appendChild(iconEl("folder"));
-      const name = document.createElement("span");
-      name.className = "project-name";
-      name.textContent = p.name || projectNameFromPath(p.path);
-      btn.appendChild(name);
-      if (p.current) {
-        const mark = document.createElement("span");
-        mark.className = "muted";
-        mark.textContent = "当前";
-        btn.appendChild(mark);
-      }
-      btn.addEventListener("click", () => {
-        closeAllMenus();
-        switchProject(p.path);
-      });
-      el.brandProjectList.appendChild(btn);
-    }
-  }
-
-  function openBrandMenu() {
-    closeAllMenus();
-    if (!el.brandMenu) return;
-    if (el.brandWorkdir) {
-      el.brandWorkdir.textContent = (state.status && state.status.workdir) || "未设置工作目录";
-    }
-    renderBrandProjects();
-    el.brandMenu.hidden = false;
-    if (el.brandWrap) el.brandWrap.classList.add("open");
-    if (el.btnBrand) el.btnBrand.setAttribute("aria-expanded", "true");
   }
 
   function showHelp(title, body) {
@@ -1932,19 +1864,9 @@
         clearChatView();
         el.chatInput.focus();
         break;
-      case "switch-workdir":
-        setSidebarCollapsed(false);
-        if (el.workdirEditor) {
-          el.workdirEditor.hidden = false;
-          el.workdirInput.focus();
-        }
-        break;
       case "open-files":
         openTab("files", "文件");
         loadFiles(state.filesPath).catch((err) => alert(err.message));
-        break;
-      case "phone-pair":
-        onConnectionClick();
         break;
       case "refresh-workspace":
         Promise.all([refreshStatus(), refreshProjects(), refreshDiff(), refreshThreads()]).catch(
@@ -1982,14 +1904,10 @@
         openTab("terminal", "终端");
         if (el.terminalInput) el.terminalInput.focus();
         break;
-      case "toggle-theme":
-        toggleTheme();
-        break;
       case "help-plugins":
-        openTab("plugins", "插件");
         showHelp(
           "已启用工具与插件",
-          `内置工具：\n- ${state.builtinTools.join("\n- ")}\n\n手机遥控：已连接 ${(state.status && state.status.device_count) || 0} 台设备。`
+          `内置工具：\n- ${state.builtinTools.join("\n- ")}\n\n手机遥控：已连接 ${(state.status && state.status.device_count) || 0} 台设备。可在左下角扫码配对。`
         );
         break;
       case "help-status": {
@@ -2239,15 +2157,6 @@
     }
   });
 
-  if (el.btnShowWorkdir) {
-    el.btnShowWorkdir.addEventListener("click", () => {
-      if (!el.workdirEditor) return;
-      el.workdirEditor.hidden = !el.workdirEditor.hidden;
-      if (!el.workdirEditor.hidden) el.workdirInput.focus();
-      if (el.moreMenu) el.moreMenu.hidden = true;
-    });
-  }
-
   el.btnWorkdir.addEventListener("click", async () => {
     const workdir = el.workdirInput.value.trim();
     if (!workdir) return;
@@ -2312,7 +2221,6 @@
       alert(err.message);
     }
   }
-  el.btnConnection.addEventListener("click", onConnectionClick);
   if (el.btnFooterConnection) el.btnFooterConnection.addEventListener("click", onConnectionClick);
 
   if (el.btnToggleSidebar) {
@@ -2330,10 +2238,6 @@
   }
 
   if (el.btnThemeToggle) el.btnThemeToggle.addEventListener("click", toggleTheme);
-  if (el.btnMenuTheme) el.btnMenuTheme.addEventListener("click", () => {
-    toggleTheme();
-    if (el.moreMenu) el.moreMenu.hidden = true;
-  });
 
   if (el.btnSearch) {
     el.btnSearch.addEventListener("click", () => {
@@ -2366,40 +2270,13 @@
 
   if (el.btnAddProject) {
     el.btnAddProject.addEventListener("click", () => {
-      if (el.workdirEditor) {
-        el.workdirEditor.hidden = false;
-        el.workdirInput.focus();
-      }
+      addProjectFolderFromSidebar().catch((err) => alert(err.message || String(err)));
     });
   }
 
-  if (el.btnNavLibrary) {
-    el.btnNavLibrary.addEventListener("click", () => {
-      openTab("library", "资料库");
-      loadLibrary().catch((err) => alert(err.message));
-    });
-  }
-  if (el.btnNavReview) {
-    el.btnNavReview.addEventListener("click", () => {
-      openTab("review", "代码审查");
-    });
-  }
   if (el.btnNavPlugins) {
     el.btnNavPlugins.addEventListener("click", () => {
       openTab("plugins", "插件");
-    });
-  }
-  if (el.btnNavMore) {
-    el.btnNavMore.addEventListener("click", () => {
-      if (el.moreMenu) el.moreMenu.hidden = !el.moreMenu.hidden;
-    });
-  }
-  if (el.btnMenuRefresh) {
-    el.btnMenuRefresh.addEventListener("click", () => {
-      if (el.moreMenu) el.moreMenu.hidden = true;
-      Promise.all([refreshStatus(), refreshProjects(), refreshDiff(), refreshThreads()]).catch(
-        (err) => alert(err.message)
-      );
     });
   }
 
@@ -2411,21 +2288,6 @@
   if (el.btnNavForward) {
     el.btnNavForward.addEventListener("click", () => {
       goNavHistory(1).catch((err) => alert(err.message));
-    });
-  }
-
-  if (el.btnBrand) {
-    el.btnBrand.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      if (el.brandMenu && !el.brandMenu.hidden) closeAllMenus();
-      else openBrandMenu();
-    });
-  }
-  if (el.brandMenu) {
-    el.brandMenu.addEventListener("click", (ev) => {
-      const btn = ev.target.closest("[data-action]");
-      if (!btn) return;
-      runMenuAction(btn.getAttribute("data-action"));
     });
   }
 
@@ -2450,8 +2312,7 @@
   });
 
   document.addEventListener("click", (ev) => {
-    if (ev.target.closest(".menu-root") || ev.target.closest(".brand-wrap")) return;
-    if (ev.target.closest("#more-menu") || ev.target.closest("#btn-nav-more")) return;
+    if (ev.target.closest(".menu-root")) return;
     if (ev.target.closest("#composer-plus-wrap")) return;
     closeAllMenus();
     if (state.composerPlusOpen) closeComposerPlusMenu();
@@ -2702,6 +2563,21 @@
     alert(paths.length === 1 ? "已添加并切换项目文件夹" : `已添加 ${paths.length} 个项目文件夹`);
   }
 
+  async function addProjectFolderFromSidebar() {
+    const bridge = window.pywebview && window.pywebview.api;
+    if (bridge && typeof bridge.pick_folder === "function") {
+      const folder = await bridge.pick_folder();
+      if (!folder) return;
+      await registerProjectFolders([folder]);
+      return;
+    }
+    // 浏览器模式：回退到路径输入
+    if (el.workdirEditor) {
+      el.workdirEditor.hidden = false;
+      if (el.workdirInput) el.workdirInput.focus();
+    }
+  }
+
   async function pickFilesAndFolders() {
     closeComposerPlusMenu();
     const bridge = window.pywebview && window.pywebview.api;
@@ -2733,20 +2609,7 @@
               .join("\n")
           );
         }
-        // Windows 等平台 OPEN 对话框通常无法选文件夹：同一菜单项下追加 FOLDER 对话框
-        if (
-          !files.length &&
-          !folders.length &&
-          !skipped.length &&
-          typeof bridge.pick_folder === "function"
-        ) {
-          try {
-            const folder = await bridge.pick_folder();
-            if (folder) folders.push(folder);
-          } catch (err) {
-            alert(err.message || String(err));
-          }
-        }
+        // 取消文件对话框不得再弹出文件夹对话框；文件夹请用侧栏「项目」旁 +
         if (folders.length) {
           try {
             await registerProjectFolders(folders);

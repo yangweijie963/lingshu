@@ -116,6 +116,55 @@ def test_startup_focus_still_preserved() -> None:
     assert "el.chatInput.focus()" in boot
 
 
+def test_ui_codex_dedupe_and_cancel_does_not_chain_folder() -> None:
+    js = APP_JS.read_text(encoding="utf-8")
+    html = APP_HTML.read_text(encoding="utf-8")
+
+    # 取消文件对话框不得追加文件夹对话框
+    pick_fn = js[
+        js.index("async function pickFilesAndFolders()") : js.index("async function runPlusAction")
+    ]
+    assert "pick_folder" not in pick_fn
+
+    # 侧栏：保留新聊天 / 项目+ / 手机遥控 / 主题；去掉资料库、代码审查、更多、品牌下拉
+    assert 'id="btn-new-thread"' in html
+    assert 'id="btn-add-project"' in html
+    assert 'id="btn-footer-connection"' in html
+    assert 'id="btn-theme-toggle"' in html
+    assert 'id="brand-mark"' in html
+    assert 'id="btn-nav-library"' not in html
+    assert 'id="btn-nav-review"' not in html
+    assert 'id="btn-nav-more"' not in html
+    assert 'id="more-menu"' not in html
+    assert 'id="btn-brand"' not in html
+    assert 'id="brand-menu"' not in html
+    assert 'id="btn-connection"' not in html
+    assert 'id="btn-show-workdir"' not in html
+    assert 'id="btn-menu-theme"' not in html
+    assert 'id="btn-menu-refresh"' not in html
+
+    # 菜单去重
+    assert 'data-action="switch-workdir"' not in html
+    assert 'data-action="phone-pair"' not in html
+    assert 'data-action="toggle-theme"' not in html
+    assert 'data-action="refresh-workspace"' in html
+    assert 'data-action="open-review"' in html
+    assert 'data-action="help-plugins"' in html
+
+    # 项目 + 走原生文件夹对话框
+    assert "addProjectFolderFromSidebar" in js
+    assert "pick_folder" in js[js.index("async function addProjectFolderFromSidebar()") :]
+
+    # 帮助 → 已启用工具与插件：仅对话框，不打开插件页
+    help_case = js[js.index('case "help-plugins"') : js.index('case "help-status"')]
+    assert "showHelp(" in help_case
+    assert "openTab(" not in help_case
+
+    # 插件页不再放手机遥控卡片
+    plugins_fn = js[js.index("function renderPlugins()") : js.index("function termAppend")]
+    assert "手机遥控" not in plugins_fn
+
+
 # ---------- attachments API ----------
 
 
