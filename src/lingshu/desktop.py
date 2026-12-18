@@ -342,15 +342,19 @@ def _schedule_icon_apply(ico_path: Path) -> None:
 
 
 class DesktopBridge:
-    """暴露给前端的原生桥接：仅文件/文件夹选择，绝不提供任意路径读取。"""
+    """暴露给前端的原生桥接：仅文件/文件夹选择与窗口控制，绝不提供任意路径读取。"""
 
     _MAX_PICK_BYTES = 10 * 1024 * 1024
 
-    def __init__(self) -> None:
+    def __init__(self, ui_url: str | None = None) -> None:
         self._window: Any = None
+        self._ui_url = (ui_url or "").strip() or None
 
     def bind_window(self, window: Any) -> None:
         self._window = window
+
+    def set_ui_url(self, ui_url: str) -> None:
+        self._ui_url = (ui_url or "").strip() or None
 
     def pick_files(self) -> dict[str, Any]:
         """打开原生多选文件对话框，返回 ``{files, folders, skipped}``。
@@ -485,6 +489,33 @@ class DesktopBridge:
             except Exception:
                 return False
 
+    def new_window(self) -> dict[str, Any]:
+        """再开一个原生灵枢窗口（同一本地服务 / UI URL）。
+
+        pywebview 在 ``start()`` 之后允许再调用 ``create_window``；须在 GUI 线程执行，
+        桥接方法由 pywebview 在 GUI 线程回调，因此可安全调用。
+        """
+        url = self._ui_url
+        if not url:
+            return {"ok": False, "error": "窗口地址未知，无法新建窗口"}
+        try:
+            import webview  # type: ignore
+        except ImportError:
+            return {"ok": False, "error": "未安装 pywebview"}
+        try:
+            child = DesktopBridge(ui_url=url)
+            window = webview.create_window(
+                _WINDOW_TITLE,
+                url,
+                width=1280,
+                height=800,
+                js_api=child,
+            )
+            child.bind_window(window)
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc) or "新建窗口失败"}
+
 
 def open_desktop_window(url: str, *, js_api: Any | None = None) -> str:
     """在当前线程（必须是主线程）打开原生窗口，阻塞直到用户关闭窗口。
@@ -508,7 +539,9 @@ def open_desktop_window(url: str, *, js_api: Any | None = None) -> str:
     _set_windows_app_user_model_id()
     ico_path = _resolve_desktop_icon_path()
 
-    bridge = js_api if js_api is not None else DesktopBridge()
+    bridge = js_api if js_api is not None else DesktopBridge(ui_url=url)
+    if isinstance(bridge, DesktopBridge):
+        bridge.set_ui_url(url)
     window = webview.create_window(
         _WINDOW_TITLE,
         url,

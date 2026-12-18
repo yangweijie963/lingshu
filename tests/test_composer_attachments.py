@@ -569,7 +569,10 @@ def test_open_desktop_window_registers_js_api(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setitem(__import__("sys").modules, "webview", fake)
     open_desktop_window("http://127.0.0.1:9/app/")
     assert "js_api" in captured["kwargs"]
-    assert isinstance(captured["kwargs"]["js_api"], DesktopBridge)
+    bridge = captured["kwargs"]["js_api"]
+    assert isinstance(bridge, DesktopBridge)
+    assert bridge._ui_url == "http://127.0.0.1:9/app/"
+    assert hasattr(bridge, "new_window")
 
 
 def test_version_bumped_to_0_5_4() -> None:

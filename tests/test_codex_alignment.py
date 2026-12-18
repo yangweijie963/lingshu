@@ -166,6 +166,55 @@ def test_ask_mode_confirms_file_writes(tmp_path: Path) -> None:
     assert not (tmp_path / "x.txt").exists()
 
 
+def test_approve_for_me_auto_allows_writes_but_confirms_risky_shell(tmp_path: Path) -> None:
+    """帮我批准：写入自动放行；needs_confirm 的 shell 仍询问（规则自动放行，非模型审查）。"""
+    from lingshu.tools.shell import _run_shell
+
+    called = {"n": 0}
+
+    def confirm(_msg: str) -> bool:
+        called["n"] += 1
+        return False
+
+    def runner(_cmd: str, _cwd: Path, _timeout: float) -> tuple[int, str, str]:
+        return 0, "ran", ""
+
+    # 与 hub approve_for_me 一致：confirm_writes=False, auto_approve=False
+    ctx = ToolContext(
+        workdir=tmp_path,
+        confirm=confirm,
+        confirm_shell=True,
+        auto_approve=False,
+        confirm_writes=False,
+        runner=runner,
+    )
+    out = _write_file(ctx, {"path": "y.txt", "content": "ok"})
+    assert (tmp_path / "y.txt").read_text(encoding="utf-8") == "ok"
+    assert called["n"] == 0
+    assert "false" not in out.lower() or '"ok": true' in out.lower() or '"ok":true' in out.replace(" ", "")
+
+    shell_out = _run_shell(ctx, {"command": "rm -rf x"})
+    assert called["n"] == 1
+    assert "拒绝" in shell_out or '"ok": false' in shell_out.lower() or "ok\": false" in shell_out
+
+
+def test_approval_mode_help_is_honest(hub_server) -> None:
+    _, base, token = hub_server
+    with httpx.Client(timeout=10.0) as client:
+        r = client.patch(
+            f"{base}/v1/settings",
+            headers=_headers(token),
+            json={"approval_mode": "approve_for_me"},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["approval_mode"] == "approve_for_me"
+        assert body["auto_approve"] is False
+        help_text = body.get("approval_mode_help") or ""
+        assert "安全规则" in help_text
+        assert "不是模型" in help_text
+
+
 def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
     root = Path(__file__).resolve().parents[1]
     html = (root / "src/lingshu/desktop_ui/index.html").read_text(encoding="utf-8")
@@ -194,3 +243,30 @@ def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
     assert "activity-panel" in html
     assert "command-palette" in html
     assert "function showToast" in js
+    assert "请再运行一次灵枢电脑端以打开新窗口" not in js
+    assert "bridge.new_window" in js
+    assert "非模型逐条" in html or "不是模型" in js
+
+
+def test_desktop_bridge_new_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    from lingshu.desktop import DesktopBridge
+
+    created: list[dict] = []
+
+    def _create(title, url, **kwargs):
+        created.append({"title": title, "url": url, "kwargs": kwargs})
+        return types.SimpleNamespace(title=title)
+
+    fake = types.SimpleNamespace(create_window=_create)
+    monkeypatch.setitem(__import__("sys").modules, "webview", fake)
+
+    empty = DesktopBridge()
+    assert empty.new_window()["ok"] is False
+
+    bridge = DesktopBridge(ui_url="http://127.0.0.1:17820/app/")
+    result = bridge.new_window()
+    assert result["ok"] is True
+    assert created and created[0]["url"] == "http://127.0.0.1:17820/app/"
+    assert isinstance(created[0]["kwargs"].get("js_api"), DesktopBridge)

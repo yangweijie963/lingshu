@@ -34,6 +34,16 @@ PAIR_FREE_ATTEMPTS = 5
 PAIR_MAX_BACKOFF = 300.0
 MAX_MODEL_LEN = 200
 
+# 三档审批语义（帮我批准 = 安全规则自动放行，不是模型逐条审查）
+APPROVAL_MODE_HELP = {
+    "ask": "写入文件与高风险命令均需你批准",
+    "approve_for_me": (
+        "按安全规则自动放行工作区写入与低风险命令；"
+        "判定为高风险的 shell 仍需你批准。不是模型逐条自动审查。"
+    ),
+    "full": "不再询问确认，可执行允许范围内的文件与命令",
+}
+
 
 class PairLockedError(ValueError):
     """邀请码猜测过于频繁，暂时拒绝配对。"""
@@ -172,6 +182,7 @@ class LingshuHub:
         self.threads_path = threads_path or (self.pairing.path.parent / "threads.json")
         self.projects = projects or ProjectStore(path=self.pairing.path.parent / "projects.json")
         # 审批模式：ask / approve_for_me / full
+        # approve_for_me = 按 safety 规则自动放行写入与低风险命令（非模型自动审查）
         self.approval_mode = "ask"
         self.reasoning_effort = "medium"
         self._load_threads()
@@ -241,6 +252,7 @@ class LingshuHub:
             "phone_control_enabled": True,
             "auto_approve": self.approval_mode == "full",
             "approval_mode": self.approval_mode,
+            "approval_mode_help": APPROVAL_MODE_HELP.get(self.approval_mode, ""),
             "reasoning_effort": self.reasoning_effort,
         }
 
@@ -712,6 +724,15 @@ class LingshuHub:
         return self.set_approval_mode("full" if enabled else "ask")
 
     def set_approval_mode(self, mode: str) -> dict[str, Any]:
+        """设置审批档位。
+
+        - ask：confirm_writes=True，auto_approve=False（写入与高风险 shell 均询问）
+        - approve_for_me：confirm_writes=False，auto_approve=False
+          （写入与低风险命令按 safety 规则自动放行；needs_confirm 的 shell 仍询问）
+        - full：auto_approve=True（全部自动放行）
+
+        「帮我批准」是规则自动放行，不是模型对每条工具调用做自动审查。
+        """
         mode = (mode or "").strip()
         if mode not in {"ask", "approve_for_me", "full"}:
             raise ValueError("approval_mode 必须是 ask / approve_for_me / full")
