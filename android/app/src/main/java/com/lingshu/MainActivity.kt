@@ -43,10 +43,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private val pendingPairUri = MutableStateFlow<String?>(null)
+    private val pendingThreadNav = MutableStateFlow<Pair<String, Boolean>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.lingshu.notify.NotificationHelper.ensureChannels(this)
         pendingPairUri.value = intent?.dataString
+        captureNotificationIntent(intent)
         setContent {
             LingshuTheme {
                 Surface(
@@ -54,9 +57,26 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val pairUri by pendingPairUri.collectAsState()
+                    val threadNav by pendingThreadNav.collectAsState()
+                    val permissionLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.RequestPermission()
+                    ) { /* no-op: user may deny */ }
+                    LaunchedEffect(Unit) {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    }
                     LingshuApp(
                         pendingPairUri = pairUri,
-                        onPairUriConsumed = { pendingPairUri.value = null }
+                        onPairUriConsumed = { pendingPairUri.value = null },
+                        pendingThreadNav = threadNav,
+                        onThreadNavConsumed = { pendingThreadNav.value = null }
                     )
                 }
             }
@@ -67,6 +87,18 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingPairUri.value = intent.dataString
+        captureNotificationIntent(intent)
+    }
+
+    private fun captureNotificationIntent(intent: Intent?) {
+        val threadId = intent?.getStringExtra(com.lingshu.notify.NotificationHelper.EXTRA_THREAD_ID)
+        if (!threadId.isNullOrBlank()) {
+            val focus = intent.getBooleanExtra(
+                com.lingshu.notify.NotificationHelper.EXTRA_FOCUS_APPROVAL,
+                false
+            )
+            pendingThreadNav.value = threadId to focus
+        }
     }
 }
 
@@ -82,7 +114,9 @@ fun LingshuTheme(content: @Composable () -> Unit) {
 @Composable
 fun LingshuApp(
     pendingPairUri: String? = null,
-    onPairUriConsumed: () -> Unit = {}
+    onPairUriConsumed: () -> Unit = {},
+    pendingThreadNav: Pair<String, Boolean>? = null,
+    onThreadNavConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefsManager = remember { PreferencesManager(context) }
@@ -91,6 +125,18 @@ fun LingshuApp(
     var confirmSwitch by remember { mutableStateOf<String?>(null) }
 
     val startDestination = if (prefsManager.isPaired) "sessions" else "pairing"
+
+    LaunchedEffect(pendingThreadNav) {
+        val nav = pendingThreadNav ?: return@LaunchedEffect
+        if (!prefsManager.isPaired) {
+            onThreadNavConsumed()
+            return@LaunchedEffect
+        }
+        navController.navigate("session/${nav.first}") {
+            launchSingleTop = true
+        }
+        onThreadNavConsumed()
+    }
 
     LaunchedEffect(pendingPairUri) {
         val uri = pendingPairUri
@@ -391,9 +437,10 @@ fun SessionsScreen(
     prefsManager: PreferencesManager,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
     val repository = remember { LingshuRepository() }
     val viewModel: SessionsViewModel = viewModel(
-        factory = SessionsViewModel.Factory(repository, prefsManager)
+        factory = SessionsViewModel.Factory(repository, prefsManager, context.applicationContext)
     )
     val uiState by viewModel.uiState.collectAsState()
     val status by viewModel.status.collectAsState()
@@ -699,6 +746,7 @@ fun SessionDetailScreen(
     val diffFiles by viewModel.diffFiles.collectAsState()
     val diffError by viewModel.diffError.collectAsState()
     val threadStatus by viewModel.threadStatus.collectAsState()
+    val queue by viewModel.queue.collectAsState()
     
     var messageText by remember { mutableStateOf("") }
     var pendingClear by remember { mutableStateOf<String?>(null) }
@@ -763,6 +811,15 @@ fun SessionDetailScreen(
         bottomBar = {
             if (uiState !is DetailUiState.Gone) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    if (queue.isNotEmpty()) {
+                        Text(
+                            text = "已排队 ${queue.size} 条：${queue.firstOrNull()?.text ?: ""}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            maxLines = 2
+                        )
+                    }
                     if (sendError != null) {
                         Text(
                             text = sendError ?: "",
@@ -783,7 +840,9 @@ fun SessionDetailScreen(
                                 messageText = it
                                 if (sendError != null) viewModel.clearSendError()
                             },
-                            placeholder = { Text("输入任务...") },
+                            placeholder = {
+                                Text(if (busy) "任务进行中，可发送后续指令…" else "输入任务...")
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))

@@ -15,7 +15,8 @@ import java.io.IOException
 
 class SessionsViewModel(
     private val repository: LingshuRepository,
-    prefsManager: PreferencesManager? = null
+    prefsManager: PreferencesManager? = null,
+    private val appContext: android.content.Context? = null
 ) : ViewModel() {
     
     private val _uiState = MutableStateFlow<SessionsUiState>(SessionsUiState.Loading)
@@ -26,6 +27,9 @@ class SessionsViewModel(
 
     private val _modelSwitchState = MutableStateFlow<ModelSwitchState>(ModelSwitchState.Idle)
     val modelSwitchState: StateFlow<ModelSwitchState> = _modelSwitchState
+
+    private val lastStatuses = mutableMapOf<String, String>()
+    private var statusMonitorStarted = false
 
     init {
         // 冷启动进入会话页时，在发请求前恢复配对地址与口令
@@ -46,16 +50,62 @@ class SessionsViewModel(
             
             val threadsResult = repository.getThreads()
             threadsResult.onSuccess { threads ->
+                maybeNotify(threads)
                 _uiState.value = if (threads.isEmpty()) {
                     SessionsUiState.Empty
                 } else {
                     SessionsUiState.Success(threads)
                 }
+                startStatusMonitor()
             }.onFailure { error ->
                 _uiState.value = SessionsUiState.Error(
                     chineseError(error, "加载失败")
                 )
             }
+        }
+    }
+
+    private fun startStatusMonitor() {
+        if (statusMonitorStarted) return
+        statusMonitorStarted = true
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(4000)
+                val threadsResult = repository.getThreads()
+                threadsResult.onSuccess { threads ->
+                    maybeNotify(threads)
+                    if (_uiState.value is SessionsUiState.Success || _uiState.value is SessionsUiState.Empty) {
+                        _uiState.value = if (threads.isEmpty()) {
+                            SessionsUiState.Empty
+                        } else {
+                            SessionsUiState.Success(threads)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun maybeNotify(threads: List<ThreadSummary>) {
+        val ctx = appContext ?: return
+        for (thread in threads) {
+            val prev = lastStatuses[thread.id]
+            val cur = thread.status
+            if (prev != null && prev != cur) {
+                when (cur) {
+                    "waiting_approval", "error", "idle" -> {
+                        if (prev == "running" || prev == "waiting_approval" || cur == "waiting_approval") {
+                            com.lingshu.notify.NotificationHelper.notifyThreadStatus(
+                                ctx,
+                                thread.id,
+                                thread.title,
+                                if (cur == "idle" && prev == "running") "done" else cur
+                            )
+                        }
+                    }
+                }
+            }
+            lastStatuses[thread.id] = cur
         }
     }
     
@@ -113,11 +163,12 @@ class SessionsViewModel(
 
     class Factory(
         private val repository: LingshuRepository,
-        private val prefsManager: PreferencesManager
+        private val prefsManager: PreferencesManager,
+        private val appContext: android.content.Context? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SessionsViewModel(repository, prefsManager) as T
+            return SessionsViewModel(repository, prefsManager, appContext?.applicationContext) as T
         }
     }
 }

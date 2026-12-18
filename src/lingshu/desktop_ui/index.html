@@ -24,37 +24,44 @@
           <div class="menu-root" data-menu="file">
             <button type="button" class="menu-trigger" id="menu-file">文件</button>
             <div class="menu-dropdown" id="menu-file-dd" hidden>
-              <button type="button" data-action="new-chat">新聊天<span class="menu-accel">Ctrl+N</span></button>
-              <button type="button" data-action="open-files">打开工作区文件</button>
+              <button type="button" data-action="new-window">新建窗口</button>
+              <button type="button" data-action="open-folder">打开文件夹<span class="menu-accel">Ctrl+O</span></button>
               <div class="menu-sep"></div>
-              <button type="button" data-action="refresh-workspace">刷新工作区</button>
+              <button type="button" data-action="new-chat">新聊天<span class="menu-accel">Ctrl+N</span></button>
             </div>
           </div>
           <div class="menu-root" data-menu="edit">
             <button type="button" class="menu-trigger" id="menu-edit">编辑</button>
             <div class="menu-dropdown" id="menu-edit-dd" hidden>
-              <button type="button" data-action="copy-last-reply">复制最新回复</button>
-              <button type="button" data-action="search-threads">搜索会话</button>
-              <button type="button" data-action="clear-input">清空输入框</button>
+              <button type="button" data-action="edit-cut">剪切<span class="menu-accel">Ctrl+X</span></button>
+              <button type="button" data-action="edit-copy">复制<span class="menu-accel">Ctrl+C</span></button>
+              <button type="button" data-action="edit-paste">粘贴<span class="menu-accel">Ctrl+V</span></button>
               <div class="menu-sep"></div>
-              <button type="button" data-action="interrupt">中断当前任务</button>
+              <button type="button" data-action="open-settings">设置<span class="menu-accel">Ctrl+,</span></button>
             </div>
           </div>
           <div class="menu-root" data-menu="view">
             <button type="button" class="menu-trigger" id="menu-view">视图</button>
             <div class="menu-dropdown" id="menu-view-dd" hidden>
-              <button type="button" data-action="toggle-sidebar">显示/隐藏左侧栏</button>
+              <button type="button" data-action="toggle-sidebar">显示/隐藏左侧栏<span class="menu-accel">Ctrl+B</span></button>
               <button type="button" data-action="toggle-review">显示/隐藏右侧工作台</button>
-              <button type="button" data-action="open-review">打开代码审查</button>
-              <button type="button" data-action="open-terminal">打开终端</button>
+              <div class="menu-sep"></div>
+              <button type="button" data-action="open-review">打开代码审查<span class="menu-accel">Ctrl+Shift+G</span></button>
+              <button type="button" data-action="open-files">打开文件<span class="menu-accel">Ctrl+Shift+E</span></button>
+              <button type="button" data-action="open-terminal">打开终端<span class="menu-accel">Ctrl+`</span></button>
+            </div>
+          </div>
+          <div class="menu-root" data-menu="window">
+            <button type="button" class="menu-trigger" id="menu-window">窗口</button>
+            <div class="menu-dropdown" id="menu-window-dd" hidden>
+              <button type="button" data-action="window-minimize">最小化</button>
+              <button type="button" data-action="window-close">关闭</button>
             </div>
           </div>
           <div class="menu-root" data-menu="help">
             <button type="button" class="menu-trigger" id="menu-help">帮助</button>
             <div class="menu-dropdown" id="menu-help-dd" hidden>
-              <button type="button" data-action="help-plugins">已启用工具与插件</button>
-              <button type="button" data-action="help-status">工作区与连接信息</button>
-              <button type="button" data-action="help-shortcuts">快捷键说明</button>
+              <button type="button" data-action="help-shortcuts">显示键盘快捷键<span class="menu-accel">Ctrl+/</span></button>
             </div>
           </div>
         </div>
@@ -68,7 +75,7 @@
           <span class="brand-mark" id="brand-mark" title="灵枢">灵枢</span>
         </div>
         <div class="sidebar-top-actions">
-          <button type="button" class="icon-btn" id="btn-notify" title="待审批" aria-label="待审批">
+          <button type="button" class="icon-btn" id="btn-notify" title="活动" aria-label="活动">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a3.4 3.4 0 0 0-3.4 3.4v1.6c0 .7-.2 1.4-.6 2L3.2 10h9.6l-.8-1.2c-.4-.6-.6-1.3-.6-2V5.2A3.4 3.4 0 0 0 8 1.8Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M6.4 12.2a1.6 1.6 0 0 0 3.2 0" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg>
           </button>
           <button type="button" class="icon-btn" id="btn-search" title="搜索" aria-label="搜索">
@@ -79,11 +86,24 @@
       <div class="sidebar-search" id="sidebar-search" hidden>
         <input id="search-input" type="search" placeholder="搜索会话或项目…" />
       </div>
+      <div class="activity-panel" id="activity-panel" hidden>
+        <div class="activity-head">
+          <strong>活动</strong>
+          <button type="button" class="btn ghost tiny" id="btn-activity-read-all">全部标为已读</button>
+        </div>
+        <div id="activity-empty" class="activity-empty muted">暂无需要关注的活动</div>
+        <ul id="activity-list" class="activity-list"></ul>
+      </div>
 
       <nav class="sidebar-nav">
         <button type="button" class="nav-item" id="btn-new-thread"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 12.8 4 9.2 11.4 1.8a1.4 1.4 0 0 1 2 2L6.8 12l-3.6.8Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.8 3.4 12.6 6.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg></span>新聊天</button>
         <button type="button" class="nav-item" id="btn-nav-plugins"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="8.9" y="2.4" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="2.4" y="8.9" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="8.9" y="8.9" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/></svg></span>插件</button>
       </nav>
+
+      <div class="sidebar-section" id="pinned-section" hidden>
+        <div class="section-label">置顶</div>
+        <ul id="pinned-list" class="thread-list"></ul>
+      </div>
 
       <div class="sidebar-section">
         <div class="section-label-row">
@@ -101,18 +121,18 @@
       </div>
 
       <div class="sidebar-section grow">
-        <div class="section-label">最近</div>
+        <div class="section-label-row">
+          <span class="section-label">最近</span>
+          <button type="button" class="btn ghost tiny" id="btn-show-archived" hidden>已归档</button>
+        </div>
         <ul id="thread-list" class="thread-list"></ul>
       </div>
 
       <div class="sidebar-footer">
-        <button type="button" class="foot-phone" id="btn-footer-connection" title="手机遥控">
-          <span class="avatar-dot"></span>
-          <span>手机遥控</span>
+        <button type="button" class="foot-settings" id="btn-open-settings" title="设置">
+          <span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M8 1.6v1.4M8 13v1.4M1.6 8h1.4M13 8h1.4M3.2 3.2l1 1M11.8 11.8l1 1M3.2 12.8l1-1M11.8 4.2l1-1" stroke="currentColor" fill="none" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+          <span>设置</span>
           <span class="foot-meta" id="top-meta">连接中…</span>
-        </button>
-        <button type="button" class="icon-btn" id="btn-theme-toggle" title="切换主题" aria-label="切换主题">
-          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.8 2.2A5.8 5.8 0 1 0 13.8 9 4.6 4.6 0 0 1 8.8 2.2Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/></svg>
         </button>
       </div>
     </aside>
@@ -124,17 +144,12 @@
           <span class="badge" id="thread-status"></span>
         </div>
         <div class="main-top-right">
-          <button type="button" class="btn danger ghost" id="btn-interrupt" hidden>中断</button>
           <button type="button" class="icon-btn" id="btn-toggle-review" title="工作台" aria-label="工作台">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M9.8 2.2v11.6" stroke="currentColor" fill="none" stroke-width="1.6"/></svg>
           </button>
         </div>
       </header>
 
-      <div id="approval-banner" class="approval-banner" hidden>
-        <span class="text">有待审批</span>
-        <button type="button" class="btn" id="btn-reopen-approval">打开审批</button>
-      </div>
       <div id="truncate-banner" class="truncate-banner" hidden></div>
 
       <div class="main-pane">
@@ -147,8 +162,10 @@
         </div>
 
         <div class="composer-dock">
+          <div id="queue-bar" class="queue-bar" hidden></div>
           <form id="chat-form" class="composer">
             <div id="composer-attachments" class="composer-attachments" hidden></div>
+            <div id="slash-menu" class="slash-menu" hidden></div>
             <textarea id="chat-input" rows="1" placeholder="和 灵枢 一起工作" disabled></textarea>
             <div class="composer-toolbar">
               <div class="composer-left">
@@ -168,14 +185,21 @@
                   </div>
                 </div>
                 <select id="approve-mode" class="approve-select" title="审批模式">
-                  <option value="ask">帮我批准</option>
-                  <option value="auto">自动批准</option>
+                  <option value="ask">请求批准</option>
+                  <option value="approve_for_me">帮我批准</option>
+                  <option value="full">完全访问</option>
                 </select>
-                <span class="ctx-chip" id="composer-project" title="">—</span>
+                <button type="button" class="ctx-chip clickable" id="composer-project" title="选择项目">—</button>
               </div>
               <div class="composer-right">
                 <select id="model-select" class="model-select" title="模型" disabled>
                   <option value="">模型</option>
+                </select>
+                <select id="reasoning-select" class="reasoning-select" title="推理强度" hidden>
+                  <option value="low">低</option>
+                  <option value="medium" selected>中</option>
+                  <option value="high">高</option>
+                  <option value="xhigh">极高</option>
                 </select>
                 <button type="submit" class="send-btn" id="btn-send" disabled title="发送">↑</button>
               </div>
@@ -219,6 +243,11 @@
           </div>
           <button type="button" class="icon-btn" id="btn-refresh-diff" title="刷新改动">↻</button>
         </div>
+        <div class="review-scope" id="review-scope">
+          <button type="button" class="scope-btn active" data-scope="unstaged">未暂存</button>
+          <button type="button" class="scope-btn" data-scope="staged">已暂存</button>
+          <button type="button" class="scope-btn" data-scope="branch">相对主分支</button>
+        </div>
         <div id="diff-empty" class="muted diff-empty">暂无改动</div>
         <div id="diff-error" class="diff-error" hidden></div>
         <ul id="diff-file-list" class="diff-file-list"></ul>
@@ -228,7 +257,12 @@
               <strong id="diff-view-path"></strong>
               <span class="muted" id="diff-view-stats"></span>
             </div>
-            <button type="button" class="btn ghost" id="btn-diff-close">关闭</button>
+            <div class="diff-actions">
+              <button type="button" class="btn ghost" id="btn-diff-stage">暂存</button>
+              <button type="button" class="btn ghost" id="btn-diff-unstage">取消暂存</button>
+              <button type="button" class="btn ghost danger" id="btn-diff-revert">还原</button>
+              <button type="button" class="btn ghost" id="btn-diff-close">关闭</button>
+            </div>
           </div>
           <div id="diff-view-body" class="diff-view-body"></div>
         </div>
@@ -261,15 +295,17 @@
         </form>
       </div>
 
-      <div class="workbench-page" id="page-library" hidden>
-        <div class="section-label" style="padding:10px 12px">资料库（Markdown / 文档）</div>
-        <ul id="library-list" class="files-list"></ul>
-      </div>
-
       <div class="workbench-page" id="page-sidechat" hidden>
-        <div class="sidechat-box">
-          <textarea id="sidechat-input" rows="4" placeholder="对照备忘 / 快速提问草稿…"></textarea>
-          <p class="muted">侧边聊天为本地便签，不会发送到模型。</p>
+        <div class="sidechat-panel">
+          <div class="sidechat-toolbar">
+            <strong>侧边聊天</strong>
+            <button type="button" class="btn ghost tiny" id="btn-sidechat-clear">清空</button>
+          </div>
+          <div id="sidechat-log" class="sidechat-log"></div>
+          <form id="sidechat-form" class="sidechat-form">
+            <textarea id="sidechat-input" rows="2" placeholder="基于当前会话提问…"></textarea>
+            <button type="submit" class="send-btn" id="btn-sidechat-send" title="发送">↑</button>
+          </form>
         </div>
       </div>
 
@@ -280,43 +316,130 @@
     </div>
   </div>
 
+  <div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+  <div id="command-palette" class="command-palette" hidden>
+    <div class="command-palette-card">
+      <input id="command-palette-input" type="search" placeholder="搜索命令…" autocomplete="off" />
+      <ul id="command-palette-list" class="command-palette-list"></ul>
+    </div>
+  </div>
+
+  <div id="project-picker" class="project-picker" hidden>
+    <div class="project-picker-card">
+      <div class="project-picker-head">
+        <strong>选择项目</strong>
+        <button type="button" class="btn ghost tiny" id="btn-project-picker-add">添加文件夹</button>
+      </div>
+      <ul id="project-picker-list" class="project-picker-list"></ul>
+    </div>
+  </div>
+
+  <dialog id="settings-dialog">
+    <form method="dialog" class="dialog-card settings-card" id="settings-form">
+      <div class="settings-layout">
+        <nav class="settings-nav" id="settings-nav">
+          <button type="button" class="settings-nav-item active" data-settings-tab="general">通用</button>
+          <button type="button" class="settings-nav-item" data-settings-tab="appearance">外观</button>
+          <button type="button" class="settings-nav-item" data-settings-tab="connection">连接</button>
+          <button type="button" class="settings-nav-item" data-settings-tab="shortcuts">快捷键</button>
+        </nav>
+        <div class="settings-body">
+          <section class="settings-pane" id="settings-general">
+            <h2>通用</h2>
+            <label class="dialog-field">
+              <span>发送键</span>
+              <select id="setting-send-key">
+                <option value="enter">Enter 发送（Shift+Enter 换行）</option>
+                <option value="ctrl_enter">Ctrl+Enter 发送</option>
+              </select>
+            </label>
+            <label class="dialog-field">
+              <span>模型供应商 Base URL</span>
+              <input id="setting-base-url" type="text" placeholder="https://openrouter.ai/api/v1" />
+            </label>
+            <label class="dialog-field">
+              <span>API Key</span>
+              <input id="setting-api-key" type="password" placeholder="留空表示不修改" autocomplete="off" />
+            </label>
+            <label class="dialog-field">
+              <span>默认模型</span>
+              <input id="setting-model" type="text" placeholder="例如 openrouter/free" />
+            </label>
+            <p class="muted settings-note">国内 / OpenRouter / DeepSeek 等兼容接口均可；保存后立即生效。</p>
+          </section>
+          <section class="settings-pane" id="settings-appearance" hidden>
+            <h2>外观</h2>
+            <label class="dialog-field">
+              <span>主题</span>
+              <select id="setting-theme">
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+                <option value="system">跟随系统</option>
+              </select>
+            </label>
+          </section>
+          <section class="settings-pane" id="settings-connection" hidden>
+            <h2>连接 · 控制这台电脑</h2>
+            <p class="muted">手机扫码配对后，可远程开会话、下任务、批准命令。电脑需保持本程序在线。无公网中继，请用局域网或 USB + phone-link。</p>
+            <div class="conn-grid">
+              <div id="qrcode" class="qrbox"></div>
+              <div class="conn-fields">
+                <label>连接地址 <strong id="conn-host">—</strong></label>
+                <label>端口 <strong id="conn-port">—</strong></label>
+                <label>邀请码 <strong id="conn-invite" class="invite">—</strong></label>
+                <label class="full">配对串 <code id="conn-uri">—</code></label>
+                <p class="muted" id="conn-hint"></p>
+              </div>
+            </div>
+            <p class="muted settings-note" id="conn-devices">已配对设备：—</p>
+          </section>
+          <section class="settings-pane" id="settings-shortcuts" hidden>
+            <h2>快捷键</h2>
+            <input id="shortcut-filter" type="search" placeholder="搜索快捷键…" />
+            <div id="shortcut-table" class="shortcut-table"></div>
+          </section>
+        </div>
+      </div>
+      <menu>
+        <button type="button" class="btn ghost" id="btn-settings-cancel" value="cancel">关闭</button>
+        <button type="button" class="btn primary" id="btn-settings-save">保存</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog">
+    <form method="dialog" class="dialog-card" id="confirm-form">
+      <h2 id="confirm-title">确认</h2>
+      <p id="confirm-body" class="help-body"></p>
+      <menu>
+        <button type="button" class="btn ghost" id="btn-confirm-cancel" value="cancel">取消</button>
+        <button type="button" class="btn primary" id="btn-confirm-ok" value="ok">确定</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="prompt-dialog">
+    <form method="dialog" class="dialog-card" id="prompt-form">
+      <h2 id="prompt-title">输入</h2>
+      <p id="prompt-body" class="muted"></p>
+      <label class="dialog-field">
+        <span id="prompt-label">内容</span>
+        <input id="prompt-input" type="text" autocomplete="off" />
+      </label>
+      <menu>
+        <button type="button" class="btn ghost" id="btn-prompt-cancel">取消</button>
+        <button type="submit" class="btn primary" value="ok">确定</button>
+      </menu>
+    </form>
+  </dialog>
+
   <dialog id="help-dialog">
     <form method="dialog" class="dialog-card">
       <h2 id="help-title">帮助</h2>
       <div id="help-body" class="help-body"></div>
       <menu>
         <button type="submit" class="btn primary" value="ok">关闭</button>
-      </menu>
-    </form>
-  </dialog>
-
-  <dialog id="connection-dialog">
-    <form method="dialog" class="dialog-card">
-      <h2>允许手机控制这台电脑</h2>
-      <p class="muted">手机扫码配对后，可远程开会话、下任务、批准命令。电脑需保持本程序在线。无公网中继，请用局域网或 USB + phone-link。</p>
-      <div class="conn-grid">
-        <div id="qrcode" class="qrbox"></div>
-        <div class="conn-fields">
-          <label>连接地址 <strong id="conn-host">—</strong></label>
-          <label>端口 <strong id="conn-port">—</strong></label>
-          <label>邀请码 <strong id="conn-invite" class="invite">—</strong></label>
-          <label class="full">配对串 <code id="conn-uri">—</code></label>
-          <p class="muted" id="conn-hint"></p>
-        </div>
-      </div>
-      <menu>
-        <button type="submit" class="btn primary" value="ok">关闭</button>
-      </menu>
-    </form>
-  </dialog>
-
-  <dialog id="approval-dialog">
-    <form method="dialog" class="dialog-card">
-      <h2>需要批准</h2>
-      <p id="approval-reason" class="approval-reason"></p>
-      <menu>
-        <button type="button" class="btn danger" id="btn-reject">拒绝</button>
-        <button type="button" class="btn primary" id="btn-approve">批准</button>
       </menu>
     </form>
   </dialog>

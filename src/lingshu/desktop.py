@@ -459,6 +459,32 @@ class DesktopBridge:
             return str(result[0]) if result else None
         return str(result)
 
+    def minimize_window(self) -> bool:
+        """最小化原生窗口。"""
+        window = self._window
+        if window is None:
+            return False
+        try:
+            window.minimize()
+            return True
+        except Exception:
+            return False
+
+    def close_window(self) -> bool:
+        """关闭原生窗口。"""
+        window = self._window
+        if window is None:
+            return False
+        try:
+            window.destroy()
+            return True
+        except Exception:
+            try:
+                window.hide()
+                return True
+            except Exception:
+                return False
+
 
 def open_desktop_window(url: str, *, js_api: Any | None = None) -> str:
     """在当前线程（必须是主线程）打开原生窗口，阻塞直到用户关闭窗口。

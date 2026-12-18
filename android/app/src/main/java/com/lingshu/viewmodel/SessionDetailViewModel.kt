@@ -43,8 +43,22 @@ class SessionDetailViewModel(
 
     private val _threadStatus = MutableStateFlow("idle")
     val threadStatus: StateFlow<String> = _threadStatus
+
+    private val _queue = MutableStateFlow<List<com.lingshu.api.QueuedMessage>>(emptyList())
+    val queue: StateFlow<List<com.lingshu.api.QueuedMessage>> = _queue
     
     private var isObservingEvents = false
+
+    init {
+        com.lingshu.notify.NotificationHelper.foregroundThreadId = threadId
+    }
+
+    override fun onCleared() {
+        if (com.lingshu.notify.NotificationHelper.foregroundThreadId == threadId) {
+            com.lingshu.notify.NotificationHelper.foregroundThreadId = null
+        }
+        super.onCleared()
+    }
     
     fun loadDetail() {
         viewModelScope.launch {
@@ -58,6 +72,7 @@ class SessionDetailViewModel(
                 _events.value = detail.events
                 _pendingApprovals.value = detail.approvals
                 _threadStatus.value = detail.status
+                _queue.value = detail.queue
                 _uiState.value = DetailUiState.Success(detail)
                 _sessionGone.value = false
                 if (detail.truncated) {
@@ -101,6 +116,7 @@ class SessionDetailViewModel(
             val result = repository.postMessage(threadId, text)
             result.onSuccess {
                 _threadStatus.value = it.status
+                _queue.value = it.queue
                 loadDetail()
             }.onFailure { error ->
                 // 保留页面与输入，只显示错误

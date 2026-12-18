@@ -26,6 +26,7 @@ from lingshu.projects import ProjectStore
 from lingshu.prompts import SYSTEM_PROMPT
 from lingshu.redact import redact_text
 from lingshu.workspace_diff import collect_workspace_diff
+from lingshu.workspace_git import collect_scoped_diff, git_mutate
 from lingshu.workspace_fs import list_workspace, read_workspace_file, resolve_under
 
 
@@ -87,6 +88,24 @@ class PendingApproval:
 
 
 @dataclass
+class QueuedMessage:
+    id: str
+    text: str
+    attachments: list[str] = field(default_factory=list)
+    workspace_paths: list[str] = field(default_factory=list)
+    created_at: float = field(default_factory=time.time)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "text": self.text,
+            "attachments": list(self.attachments),
+            "workspace_paths": list(self.workspace_paths),
+            "created_at": self.created_at,
+        }
+
+
+@dataclass
 class ThreadState:
     id: str
     title: str
@@ -101,6 +120,15 @@ class ThreadState:
     lock: threading.Lock = field(default_factory=threading.Lock)
     waiters: list[threading.Event] = field(default_factory=list)
     cancel: threading.Event = field(default_factory=threading.Event)
+    pinned: bool = False
+    archived: bool = False
+    unread: bool = False
+    queue: list[QueuedMessage] = field(default_factory=list)
+    sidechat_messages: list[dict[str, Any]] = field(default_factory=list)
+    sidechat_events: list[HubEvent] = field(default_factory=list)
+    sidechat_seq: int = 0
+    sidechat_waiters: list[threading.Event] = field(default_factory=list)
+    sidechat_busy: bool = False
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
@@ -143,8 +171,9 @@ class LingshuHub:
         self._pair_locked_until: dict[str, float] = {}
         self.threads_path = threads_path or (self.pairing.path.parent / "threads.json")
         self.projects = projects or ProjectStore(path=self.pairing.path.parent / "projects.json")
-        # 桌面端「帮我批准 / 自动批准」：影响后续 Agent 工具确认
-        self.auto_approve = False
+        # 审批模式：ask / approve_for_me / full
+        self.approval_mode = "ask"
+        self.reasoning_effort = "medium"
         self._load_threads()
         try:
             self.projects.touch(str(self.settings.workdir))
@@ -210,7 +239,9 @@ class LingshuHub:
             "host": local_ipv4(),
             "invite": self.invite,
             "phone_control_enabled": True,
-            "auto_approve": bool(self.auto_approve),
+            "auto_approve": self.approval_mode == "full",
+            "approval_mode": self.approval_mode,
+            "reasoning_effort": self.reasoning_effort,
         }
 
     def connection_info(self, *, port: int, bind_host: str = "0.0.0.0") -> dict[str, Any]:
@@ -359,9 +390,14 @@ class LingshuHub:
             "mock": self.mock,
         }
 
-    def workspace_diff(self) -> dict[str, Any]:
+    def workspace_diff(self, scope: str = "all") -> dict[str, Any]:
         """电脑端/手机端共用：工作区按文件的改动 diff（含未跟踪）。"""
-        return collect_workspace_diff(self.settings.workdir)
+        if scope in {None, "", "all"}:
+            return collect_workspace_diff(self.settings.workdir)
+        return collect_scoped_diff(self.settings.workdir, scope=str(scope))
+
+    def workspace_git(self, *, action: str, paths: list[str] | None = None, hunk: str | None = None) -> dict[str, Any]:
+        return git_mutate(self.settings.workdir, action=action, paths=list(paths or []), hunk=hunk)
 
     def list_projects(self) -> dict[str, Any]:
         return {"projects": self.projects.list(current=Path(self.settings.workdir))}
@@ -425,13 +461,27 @@ class LingshuHub:
         if not title_src and att_ids:
             title_src = "附件"
         with state.lock:
-            if state.status in {"running", "waiting_approval"}:
-                raise RuntimeError("该会话正在执行任务，请稍候")
-            state.cancel.clear()
-            state.status = "running"
             if state.title in {"新会话", ""}:
                 state.title = (title_src or "新会话")[:40]
+            busy = state.status in {"running", "waiting_approval"}
+            if busy:
+                item = QueuedMessage(
+                    id=uuid.uuid4().hex[:10],
+                    text=text,
+                    attachments=list(att_ids),
+                    workspace_paths=list(ws_paths),
+                )
+                state.queue.append(item)
+                queued = item
+            else:
+                state.cancel.clear()
+                state.status = "running"
+                queued = None
         self._persist_threads()
+        if queued is not None:
+            self._push(state, "queued", queued.as_dict())
+            self._push(state, "queue_updated", {"queue": [q.as_dict() for q in list(state.queue)]})
+            return self._thread_summary(state)
         worker = threading.Thread(
             target=self._run_ask,
             args=(state, text, att_ids, ws_paths),
@@ -522,6 +572,95 @@ class LingshuHub:
                 state.status = "error"
                 state.cancel.clear()
             self._push(state, "error", {"message": redact_text(str(exc))})
+        finally:
+            self._drain_queue(state)
+
+    def _drain_queue(self, state: ThreadState) -> None:
+        """当前轮结束后按顺序执行排队消息。"""
+        next_item: QueuedMessage | None = None
+        with state.lock:
+            if state.cancel.is_set():
+                return
+            if state.status not in {"idle", "error"}:
+                return
+            if not state.queue:
+                return
+            next_item = state.queue.pop(0)
+            state.cancel.clear()
+            state.status = "running"
+        if next_item is None:
+            return
+        self._persist_threads()
+        self._push(state, "queue_updated", {"queue": [q.as_dict() for q in list(state.queue)]})
+        worker = threading.Thread(
+            target=self._run_ask,
+            args=(state, next_item.text, list(next_item.attachments), list(next_item.workspace_paths)),
+            daemon=True,
+        )
+        worker.start()
+
+    def update_thread(self, tid: str, **fields: Any) -> dict[str, Any]:
+        state = self._get(tid)
+        if state is None:
+            raise KeyError(tid)
+        with state.lock:
+            if "title" in fields and fields["title"] is not None:
+                title = str(fields["title"]).strip() or state.title
+                state.title = title[:80]
+            if "pinned" in fields and fields["pinned"] is not None:
+                state.pinned = bool(fields["pinned"])
+            if "archived" in fields and fields["archived"] is not None:
+                state.archived = bool(fields["archived"])
+            if "unread" in fields and fields["unread"] is not None:
+                state.unread = bool(fields["unread"])
+        self._persist_threads()
+        return self._thread_summary(state)
+
+    def update_queue_item(self, tid: str, qid: str, *, text: str) -> dict[str, Any]:
+        state = self._get(tid)
+        if state is None:
+            raise KeyError(tid)
+        with state.lock:
+            for item in state.queue:
+                if item.id == qid:
+                    item.text = (text or "").strip()
+                    break
+            else:
+                raise KeyError(qid)
+            queue = [q.as_dict() for q in state.queue]
+        self._persist_threads()
+        self._push(state, "queue_updated", {"queue": queue})
+        return {"queue": queue}
+
+    def delete_queue_item(self, tid: str, qid: str) -> dict[str, Any]:
+        state = self._get(tid)
+        if state is None:
+            raise KeyError(tid)
+        with state.lock:
+            before = len(state.queue)
+            state.queue = [q for q in state.queue if q.id != qid]
+            if len(state.queue) == before:
+                raise KeyError(qid)
+            queue = [q.as_dict() for q in state.queue]
+        self._persist_threads()
+        self._push(state, "queue_updated", {"queue": queue})
+        return {"queue": queue}
+
+    def steer_queue_item(self, tid: str, qid: str) -> dict[str, Any]:
+        """立即引导：将排队项移到队首（当前轮结束后优先执行）。"""
+        state = self._get(tid)
+        if state is None:
+            raise KeyError(tid)
+        with state.lock:
+            idx = next((i for i, q in enumerate(state.queue) if q.id == qid), -1)
+            if idx < 0:
+                raise KeyError(qid)
+            item = state.queue.pop(idx)
+            state.queue.insert(0, item)
+            queue = [q.as_dict() for q in state.queue]
+        self._persist_threads()
+        self._push(state, "queue_updated", {"queue": queue})
+        return {"queue": queue}
 
     def _agent_for(self, state: ThreadState) -> Agent:
         if state.agent is None:
@@ -540,10 +679,11 @@ class LingshuHub:
                 self.settings,
                 llm,
                 confirm=confirm,
-                auto_approve=bool(self.auto_approve),
+                auto_approve=self.approval_mode == "full",
                 on_event=on_event,
                 should_cancel=should_cancel,
             )
+            state.agent.ctx.confirm_writes = self.approval_mode == "ask"
             # 切换工作目录/模型或重启后：还原历史消息，并刷新 system 中的 workdir
             if state.saved_messages:
                 restored = list(state.saved_messages)
@@ -564,15 +704,30 @@ class LingshuHub:
         else:
             # 复用已有 Agent 时仍绑定当前会话的中断标志与审批模式
             state.agent.should_cancel = lambda: state.cancel.is_set()
-            state.agent.ctx.auto_approve = bool(self.auto_approve)
+            state.agent.ctx.auto_approve = self.approval_mode == "full"
+            state.agent.ctx.confirm_writes = self.approval_mode == "ask"
         return state.agent
 
     def set_auto_approve(self, enabled: bool) -> dict[str, Any]:
-        self.auto_approve = bool(enabled)
+        return self.set_approval_mode("full" if enabled else "ask")
+
+    def set_approval_mode(self, mode: str) -> dict[str, Any]:
+        mode = (mode or "").strip()
+        if mode not in {"ask", "approve_for_me", "full"}:
+            raise ValueError("approval_mode 必须是 ask / approve_for_me / full")
+        self.approval_mode = mode
         with self._lock:
             for state in self.threads.values():
                 if state.agent is not None:
-                    state.agent.ctx.auto_approve = self.auto_approve
+                    state.agent.ctx.auto_approve = mode == "full"
+                    state.agent.ctx.confirm_writes = mode == "ask"
+        return self.status()
+
+    def set_reasoning_effort(self, effort: str) -> dict[str, Any]:
+        effort = (effort or "").strip().lower()
+        if effort not in {"low", "medium", "high", "xhigh", "minimal", "instant"}:
+            raise ValueError("reasoning_effort 无效")
+        self.reasoning_effort = effort
         return self.status()
 
     def _messages_from_events(self, state: ThreadState) -> list[dict[str, Any]] | None:
@@ -703,6 +858,13 @@ class LingshuHub:
                         "events": [e.as_dict() for e in state.events],
                         "saved_messages": state.saved_messages
                         or (list(state.agent.messages) if state.agent is not None else None),
+                        "pinned": bool(state.pinned),
+                        "archived": bool(state.archived),
+                        "unread": bool(state.unread),
+                        "queue": [q.as_dict() for q in state.queue],
+                        "sidechat_messages": list(state.sidechat_messages),
+                        "sidechat_events": [e.as_dict() for e in state.sidechat_events[-200:]],
+                        "sidechat_seq": state.sidechat_seq,
                     }
                 )
         try:
@@ -749,6 +911,40 @@ class LingshuHub:
             saved = item.get("saved_messages")
             if saved is not None and not isinstance(saved, list):
                 saved = None
+            queue_items: list[QueuedMessage] = []
+            for q in item.get("queue") or []:
+                if not isinstance(q, dict):
+                    continue
+                qid = str(q.get("id") or "").strip()
+                if not qid:
+                    continue
+                queue_items.append(
+                    QueuedMessage(
+                        id=qid,
+                        text=str(q.get("text") or ""),
+                        attachments=[str(x) for x in (q.get("attachments") or []) if str(x).strip()],
+                        workspace_paths=[str(x) for x in (q.get("workspace_paths") or []) if str(x).strip()],
+                        created_at=float(q.get("created_at") or time.time()),
+                    )
+                )
+            side_events: list[HubEvent] = []
+            for ev in item.get("sidechat_events") or []:
+                if not isinstance(ev, dict):
+                    continue
+                try:
+                    side_events.append(
+                        HubEvent(
+                            id=int(ev.get("id") or 0),
+                            kind=str(ev.get("kind") or ""),
+                            payload=ev.get("payload") if isinstance(ev.get("payload"), dict) else {},
+                            ts=float(ev.get("ts") or time.time()),
+                        )
+                    )
+                except (TypeError, ValueError):
+                    continue
+            side_msgs = item.get("sidechat_messages")
+            if not isinstance(side_msgs, list):
+                side_msgs = []
             state = ThreadState(
                 id=tid,
                 title=str(item.get("title") or "会话"),
@@ -759,6 +955,13 @@ class LingshuHub:
                 events_truncated=bool(item.get("events_truncated")),
                 truncated_before_id=int(item.get("truncated_before_id") or 0),
                 saved_messages=saved,
+                pinned=bool(item.get("pinned")),
+                archived=bool(item.get("archived")),
+                unread=bool(item.get("unread")),
+                queue=queue_items,
+                sidechat_messages=[m for m in side_msgs if isinstance(m, dict)],
+                sidechat_events=side_events,
+                sidechat_seq=int(item.get("sidechat_seq") or (side_events[-1].id if side_events else 0)),
             )
             loaded[tid] = state
         with self._lock:
@@ -766,10 +969,134 @@ class LingshuHub:
 
     @staticmethod
     def _thread_summary(state: ThreadState) -> dict[str, Any]:
+        # 调用方负责在需要一致性时持有 state.lock；此处不再加锁，避免嵌套死锁。
         return {
             "id": state.id,
             "title": state.title,
             "status": state.status,
             "created_at": state.created_at,
             "event_count": state.seq,
+            "pinned": bool(state.pinned),
+            "archived": bool(state.archived),
+            "unread": bool(state.unread),
+            "queue": [q.as_dict() for q in state.queue],
         }
+
+    def get_sidechat(self, tid: str) -> dict[str, Any] | None:
+        state = self._get(tid)
+        if state is None:
+            return None
+        with state.lock:
+            return {
+                "messages": list(state.sidechat_messages),
+                "last_id": state.sidechat_seq,
+            }
+
+    def wait_sidechat_events(self, tid: str, after: int, timeout: float = 25.0) -> dict[str, Any] | None:
+        state = self._get(tid)
+        if state is None:
+            return None
+        ready = threading.Event()
+        with state.lock:
+            events = [e.as_dict() for e in state.sidechat_events if e.id > after]
+            if events:
+                return {"events": events}
+            state.sidechat_waiters.append(ready)
+        ready.wait(timeout=timeout)
+        with state.lock:
+            if ready in state.sidechat_waiters:
+                state.sidechat_waiters.remove(ready)
+            events = [e.as_dict() for e in state.sidechat_events if e.id > after]
+            return {"events": events}
+
+    def clear_sidechat(self, tid: str) -> dict[str, Any]:
+        state = self._get(tid)
+        if state is None:
+            raise KeyError(tid)
+        with state.lock:
+            state.sidechat_messages = []
+            state.sidechat_events = []
+            state.sidechat_seq = 0
+        self._persist_threads()
+        return {"ok": True}
+
+    def post_sidechat(self, tid: str, text: str) -> dict[str, Any]:
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("消息不能为空")
+        if not self.mock and not self.settings.has_api_key:
+            raise ValueError("电脑端尚未配置 API Key")
+        state = self._get(tid)
+        if state is None:
+            raise KeyError(tid)
+        with state.lock:
+            if state.sidechat_busy:
+                raise RuntimeError("侧边聊天正在回复，请稍候")
+            state.sidechat_busy = True
+            state.sidechat_messages.append({"role": "user", "text": text})
+        self._sidechat_push(state, "user", {"text": text})
+        self._persist_threads()
+        worker = threading.Thread(target=self._run_sidechat, args=(state, text), daemon=True)
+        worker.start()
+        return self.get_sidechat(tid) or {"messages": [], "last_id": 0}
+
+    def _sidechat_push(self, state: ThreadState, kind: str, payload: dict[str, Any]) -> None:
+        with state.lock:
+            state.sidechat_seq += 1
+            event = HubEvent(id=state.sidechat_seq, kind=kind, payload=payload)
+            state.sidechat_events.append(event)
+            if len(state.sidechat_events) > 300:
+                state.sidechat_events = state.sidechat_events[-200:]
+            waiters = list(state.sidechat_waiters)
+            state.sidechat_waiters.clear()
+        for w in waiters:
+            w.set()
+
+    def _run_sidechat(self, state: ThreadState, text: str) -> None:
+        try:
+            context = self._sidechat_context(state)
+            system = (
+                "你是灵枢侧边聊天助手。下面提供主会话的只读上下文摘要，仅供参考。"
+                "请回答用户问题，不要声称你能修改主会话或执行工具。"
+                f"\n\n主会话上下文：\n{context}"
+            )
+            messages = [
+                {"role": "system", "content": system},
+                *[{"role": m["role"], "content": m.get("text") or m.get("content") or ""} for m in state.sidechat_messages[:-1] if m.get("role") in {"user", "assistant"}],
+                {"role": "user", "content": text},
+            ]
+            if self.mock:
+                reply = f"（侧边聊天 mock）已收到：{text}"
+                self._sidechat_push(state, "delta", {"text": reply})
+            else:
+                llm = OpenAICompatClient(self.settings)
+                chunks: list[str] = []
+
+                def on_text(delta: str) -> None:
+                    chunks.append(delta)
+                    self._sidechat_push(state, "delta", {"text": delta})
+
+                result = llm.chat(messages, tools=None, on_text=on_text)
+                reply = (result.content or "".join(chunks)).strip() or "（无回复）"
+            with state.lock:
+                state.sidechat_messages.append({"role": "assistant", "text": reply})
+            self._sidechat_push(state, "assistant", {"text": reply})
+        except Exception as exc:
+            self._sidechat_push(state, "error", {"message": redact_text(str(exc))})
+        finally:
+            with state.lock:
+                state.sidechat_busy = False
+            self._persist_threads()
+
+    def _sidechat_context(self, state: ThreadState, *, limit: int = 12) -> str:
+        lines: list[str] = []
+        with state.lock:
+            events = list(state.events)
+        for ev in events:
+            if ev.kind not in {"user", "assistant"}:
+                continue
+            role = "用户" if ev.kind == "user" else "助手"
+            body = str((ev.payload or {}).get("text") or "")[:800]
+            if body:
+                lines.append(f"{role}: {body}")
+        return "\n".join(lines[-limit:]) if lines else "（主会话暂无文本上下文）"
