@@ -72,13 +72,20 @@ def test_ui_has_popover_and_no_prompt_on_plus() -> None:
 
     assert 'id="composer-attachments"' in html
     assert 'id="composer-plus-menu"' in html
-    assert 'data-plus-action="attach-files"' in html
-    assert 'data-plus-action="attach-workspace"' in html
-    assert 'data-plus-action="add-folder"' in html
-    # 新聊天已在左侧栏；+ 菜单不再重复「新建会话」
+    # Codex 风格：+ 菜单仅「文件和文件夹」；工作区引用走 @
     plus_menu = html[html.index('id="composer-plus-menu"') : html.index('id="composer-plus-picker"')]
+    assert "文件和文件夹" in plus_menu
+    assert 'data-plus-action="attach-files-folders"' in plus_menu
     assert "新建会话" not in plus_menu
+    assert "引用工作区文件" not in plus_menu
+    assert "文件和图片" not in plus_menu
+    assert "添加项目文件夹" not in plus_menu
     assert 'data-plus-action="new-session"' not in plus_menu
+    assert 'data-plus-action="attach-workspace"' not in plus_menu
+    assert 'data-plus-action="add-folder"' not in plus_menu
+    assert 'data-plus-action="attach-files"' not in plus_menu
+    assert 'id="btn-new-thread"' in html
+    assert "新聊天" in html
     assert "composer-plus-menu" in css
     assert "composer-attachments" in css
 
@@ -89,6 +96,9 @@ def test_ui_has_popover_and_no_prompt_on_plus() -> None:
     assert "window.prompt" not in chunk
     assert "openComposerPlusMenu" in js
     assert "closeComposerPlusMenu" in js
+    assert "pickFilesAndFolders" in js
+    assert "syncAtMentionFromInput" in js
+    assert "showWorkspacePicker" in js
     assert "clearChatView()" in js
     assert "pick_files" in js
     assert "pick_folder" in js
@@ -459,12 +469,13 @@ def test_desktop_bridge_pick_files_and_folder(tmp_path: Path, monkeypatch: pytes
     window = MagicMock()
     bridge.bind_window(window)
 
-    window.create_file_dialog.return_value = [str(small), str(big)]
+    window.create_file_dialog.return_value = [str(small), str(big), str(folder)]
     result = bridge.pick_files()
     assert len(result["files"]) == 1
     assert result["files"][0]["name"] == "ok.txt"
     assert base64.b64decode(result["files"][0]["data_b64"]) == b"hello"
     assert any(s["name"] == "big.bin" for s in result["skipped"])
+    assert result["folders"] == [str(folder.resolve())]
 
     window.create_file_dialog.return_value = [str(folder)]
     picked = bridge.pick_folder()

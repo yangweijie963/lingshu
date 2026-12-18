@@ -38,6 +38,7 @@
     pendingWorkspacePaths: [],
     composerPlusOpen: false,
     composerPlusMode: "menu",
+    atMentionActive: false,
     pickerPath: "",
     pickerQuery: "",
     pickerItems: [],
@@ -2188,6 +2189,16 @@
   });
 
   el.chatInput.addEventListener("keydown", (ev) => {
+    if (state.composerPlusOpen && state.composerPlusMode === "picker") {
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Escape") {
+        return;
+      }
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        // 阻止发送；由 document 级 picker 导航选中工作区文件
+        ev.preventDefault();
+        return;
+      }
+    }
     if (ev.key !== "Enter") return;
     if (ev.shiftKey) return;
     if (ev.isComposing || state.composing) return;
@@ -2200,8 +2211,12 @@
   });
   el.chatInput.addEventListener("compositionend", () => {
     state.composing = false;
+    syncAtMentionFromInput();
   });
-  el.chatInput.addEventListener("input", autosizeInput);
+  el.chatInput.addEventListener("input", () => {
+    autosizeInput();
+    if (!state.composing) syncAtMentionFromInput();
+  });
 
   el.btnInterrupt.addEventListener("click", async () => {
     if (!state.threadId) return;
@@ -2498,14 +2513,7 @@
         const entry = state.pickerItems[state.pickerActiveIndex];
         if (!entry) return;
         ev.preventDefault();
-        if (entry.type === "dir") {
-          state.pickerPath = entry.path || entry.name || "";
-          state.pickerQuery = "";
-          if (el.pickerSearch) el.pickerSearch.value = "";
-          loadWorkspacePicker().catch((err) => alert(err.message));
-        } else {
-          addWorkspacePathChip(entry.path || entry.name || "");
-        }
+        chooseWorkspacePickerEntry(entry);
         return;
       }
     }
@@ -2524,6 +2532,7 @@
   function closeComposerPlusMenu({ focusPlus = false } = {}) {
     state.composerPlusOpen = false;
     state.composerPlusMode = "menu";
+    state.atMentionActive = false;
     if (el.composerPlusMenu) el.composerPlusMenu.hidden = true;
     if (el.composerPlusMain) el.composerPlusMain.hidden = false;
     if (el.composerPlusPicker) el.composerPlusPicker.hidden = true;
@@ -2533,6 +2542,7 @@
 
   function openComposerPlusMenu() {
     closeAllMenus();
+    state.atMentionActive = false;
     state.composerPlusOpen = true;
     state.composerPlusMode = "menu";
     state.plusMenuActiveIndex = 0;
@@ -2555,18 +2565,86 @@
     });
   }
 
-  function showWorkspacePicker() {
+  function showWorkspacePicker({ query = "", fromAtMention = false } = {}) {
+    if (!state.composerPlusOpen) {
+      closeAllMenus();
+      state.composerPlusOpen = true;
+      if (el.composerPlusMenu) el.composerPlusMenu.hidden = false;
+      if (el.btnComposerPlus) el.btnComposerPlus.setAttribute("aria-expanded", "true");
+    }
     state.composerPlusMode = "picker";
+    state.atMentionActive = Boolean(fromAtMention);
     state.pickerPath = "";
-    state.pickerQuery = "";
+    state.pickerQuery = query || "";
     state.pickerActiveIndex = 0;
     if (el.composerPlusMain) el.composerPlusMain.hidden = true;
     if (el.composerPlusPicker) el.composerPlusPicker.hidden = false;
     if (el.pickerSearch) {
-      el.pickerSearch.value = "";
-      el.pickerSearch.focus();
+      el.pickerSearch.value = query || "";
+      if (!fromAtMention) el.pickerSearch.focus();
     }
     loadWorkspacePicker().catch((err) => alert(err.message));
+  }
+
+  function atMentionMatch() {
+    if (!el.chatInput) return null;
+    const val = el.chatInput.value;
+    const pos =
+      typeof el.chatInput.selectionStart === "number"
+        ? el.chatInput.selectionStart
+        : val.length;
+    const before = val.slice(0, pos);
+    const match = before.match(/(^|[\s\n])@([^\s@]*)$/);
+    if (!match) return null;
+    const token = match[2] || "";
+    const atIndex = before.length - token.length - 1;
+    return { query: token, atIndex, cursor: pos };
+  }
+
+  function stripAtMentionToken() {
+    if (!el.chatInput) return;
+    const hit = atMentionMatch();
+    if (!hit) return;
+    const val = el.chatInput.value;
+    el.chatInput.value = val.slice(0, hit.atIndex) + val.slice(hit.cursor);
+    const next = hit.atIndex;
+    el.chatInput.setSelectionRange(next, next);
+    autosizeInput();
+  }
+
+  let atMentionTimer = null;
+  function syncAtMentionFromInput() {
+    if (!el.chatInput || state.composing) return;
+    const hit = atMentionMatch();
+    if (!hit) {
+      if (state.atMentionActive) closeComposerPlusMenu();
+      return;
+    }
+    clearTimeout(atMentionTimer);
+    atMentionTimer = setTimeout(() => {
+      if (!state.atMentionActive || state.composerPlusMode !== "picker") {
+        showWorkspacePicker({ query: hit.query, fromAtMention: true });
+        return;
+      }
+      state.pickerQuery = hit.query;
+      if (el.pickerSearch) el.pickerSearch.value = hit.query;
+      loadWorkspacePicker().catch((err) => alert(err.message));
+    }, 80);
+  }
+
+  function chooseWorkspacePickerEntry(entry) {
+    if (!entry) return;
+    if (entry.type === "dir") {
+      state.pickerPath = entry.path || entry.name || "";
+      state.pickerQuery = "";
+      if (el.pickerSearch) el.pickerSearch.value = "";
+      loadWorkspacePicker().catch((err) => alert(err.message));
+      return;
+    }
+    addWorkspacePathChip(entry.path || entry.name || "");
+    if (state.atMentionActive) stripAtMentionToken();
+    closeComposerPlusMenu();
+    if (el.chatInput) el.chatInput.focus();
   }
 
   async function loadWorkspacePicker() {
@@ -2604,20 +2682,27 @@
       btn.appendChild(kind);
       btn.appendChild(name);
       btn.addEventListener("click", () => {
-        if (entry.type === "dir") {
-          state.pickerPath = entry.path || entry.name || "";
-          state.pickerQuery = "";
-          if (el.pickerSearch) el.pickerSearch.value = "";
-          loadWorkspacePicker().catch((err) => alert(err.message));
-        } else {
-          addWorkspacePathChip(entry.path || entry.name || "");
-        }
+        chooseWorkspacePickerEntry(entry);
       });
       el.pickerList.appendChild(btn);
     });
   }
 
-  async function pickFilesViaBridgeOrInput() {
+  async function registerProjectFolders(folders) {
+    const paths = (folders || []).map((p) => String(p || "").trim()).filter(Boolean);
+    if (!paths.length) return;
+    for (const folder of paths) {
+      await api("/v1/projects", {
+        method: "POST",
+        body: JSON.stringify({ path: folder }),
+      });
+    }
+    await refreshStatus();
+    await refreshProjects();
+    alert(paths.length === 1 ? "已添加并切换项目文件夹" : `已添加 ${paths.length} 个项目文件夹`);
+  }
+
+  async function pickFilesAndFolders() {
     closeComposerPlusMenu();
     const bridge = window.pywebview && window.pywebview.api;
     if (bridge && typeof bridge.pick_files === "function") {
@@ -2625,8 +2710,11 @@
         const result = await bridge.pick_files();
         if (result && result.error) {
           alert(result.error);
+          return;
         }
         const files = (result && result.files) || [];
+        const folders = [...((result && result.folders) || [])];
+        const skipped = (result && result.skipped) || [];
         for (const f of files) {
           try {
             await uploadAttachmentPayload({
@@ -2638,7 +2726,6 @@
             alert(err.message || String(err));
           }
         }
-        const skipped = (result && result.skipped) || [];
         if (skipped.length) {
           alert(
             skipped
@@ -2646,58 +2733,43 @@
               .join("\n")
           );
         }
+        // Windows 等平台 OPEN 对话框通常无法选文件夹：同一菜单项下追加 FOLDER 对话框
+        if (
+          !files.length &&
+          !folders.length &&
+          !skipped.length &&
+          typeof bridge.pick_folder === "function"
+        ) {
+          try {
+            const folder = await bridge.pick_folder();
+            if (folder) folders.push(folder);
+          } catch (err) {
+            alert(err.message || String(err));
+          }
+        }
+        if (folders.length) {
+          try {
+            await registerProjectFolders(folders);
+          } catch (err) {
+            alert(err.message || String(err));
+          }
+        }
         return;
       } catch (err) {
         alert(err.message || String(err));
         return;
       }
     }
+    // 浏览器模式：多选文件；项目文件夹仍可通过侧栏工作区路径添加
     if (el.composerFileInput) {
       el.composerFileInput.value = "";
       el.composerFileInput.click();
     }
   }
 
-  async function addProjectFolder() {
-    closeComposerPlusMenu();
-    const bridge = window.pywebview && window.pywebview.api;
-    if (bridge && typeof bridge.pick_folder === "function") {
-      try {
-        const folder = await bridge.pick_folder();
-        if (!folder) return;
-        await api("/v1/projects", {
-          method: "POST",
-          body: JSON.stringify({ path: folder }),
-        });
-        await refreshStatus();
-        await refreshProjects();
-        alert("已添加并切换项目文件夹");
-        return;
-      } catch (err) {
-        alert(err.message || String(err));
-        return;
-      }
-    }
-    // 浏览器模式：露出侧边栏工作区输入
-    if (el.workdirEditor) {
-      el.workdirEditor.hidden = false;
-      if (el.workdirInput) el.workdirInput.focus();
-    }
-  }
-
   async function runPlusAction(action) {
-    if (action === "attach-files") {
-      await pickFilesViaBridgeOrInput();
-      return;
-    }
-    if (action === "attach-workspace") {
-      if (!state.composerPlusOpen) openComposerPlusMenu();
-      showWorkspacePicker();
-      return;
-    }
-    if (action === "add-folder") {
-      await addProjectFolder();
-      return;
+    if (action === "attach-files-folders") {
+      await pickFilesAndFolders();
     }
   }
 
@@ -2730,6 +2802,11 @@
         parts.pop();
         state.pickerPath = parts.join("/");
         loadWorkspacePicker().catch((err) => alert(err.message));
+        return;
+      }
+      if (state.atMentionActive) {
+        closeComposerPlusMenu();
+        if (el.chatInput) el.chatInput.focus();
         return;
       }
       state.composerPlusMode = "menu";
