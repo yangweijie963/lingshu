@@ -72,20 +72,47 @@ def test_ui_has_popover_and_no_prompt_on_plus() -> None:
 
     assert 'id="composer-attachments"' in html
     assert 'id="composer-plus-menu"' in html
-    assert 'data-plus-action="attach-files"' in html
-    assert 'data-plus-action="attach-workspace"' in html
-    assert 'data-plus-action="add-folder"' in html
-    assert 'data-plus-action="new-session"' in html
+    # Codex 风格：+ 菜单仅「文件和文件夹」；工作区引用走 @
+    plus_menu = html[html.index('id="composer-plus-menu"') : html.index('id="composer-plus-picker"')]
+    assert "文件和文件夹" in plus_menu
+    assert 'data-plus-action="attach-files-folders"' in plus_menu
+    assert "新建会话" not in plus_menu
+    assert "引用工作区文件" not in plus_menu
+    assert "文件和图片" not in plus_menu
+    assert "添加项目文件夹" not in plus_menu
+    assert 'data-plus-action="new-session"' not in plus_menu
+    assert 'data-plus-action="attach-workspace"' not in plus_menu
+    assert 'data-plus-action="add-folder"' not in plus_menu
+    assert 'data-plus-action="attach-files"' not in plus_menu
+    assert 'id="btn-new-thread"' in html
+    assert "新聊天" in html
     assert "composer-plus-menu" in css
     assert "composer-attachments" in css
 
-    # + 按钮处理器不得再用 window.prompt
-    plus_idx = js.index("btnComposerPlus.addEventListener")
-    # 取附近一段（到下一个顶层 if 或文件末尾）
-    chunk = js[plus_idx : plus_idx + 800]
-    assert "window.prompt" not in chunk
+    # 桌面 WebView 不得使用原生 prompt / confirm（含自定义模型）
+    assert "window.prompt" not in js
+    assert "window.confirm" not in js
+    assert "promptCustomModel" in js
+    assert 'id="model-custom-dialog"' in html
+    # Enter 应确认：#model-custom-form 唯一 type=submit 为确定 (value=ok)
+    form = html[
+        html.index('id="model-custom-form"') : html.index(
+            "</dialog>", html.index('id="model-custom-form"')
+        )
+    ]
+    submit_btns = re.findall(r"<button\b[^>]*\btype=\"submit\"[^>]*>", form)
+    assert len(submit_btns) == 1
+    assert 'value="ok"' in submit_btns[0]
+    assert re.search(
+        r'<button\b[^>]*\btype="button"[^>]*\bid="btn-model-custom-cancel"|'
+        r'<button\b[^>]*\bid="btn-model-custom-cancel"[^>]*\btype="button"',
+        form,
+    )
     assert "openComposerPlusMenu" in js
     assert "closeComposerPlusMenu" in js
+    assert "pickFilesAndFolders" in js
+    assert "syncAtMentionFromInput" in js
+    assert "showWorkspacePicker" in js
     assert "clearChatView()" in js
     assert "pick_files" in js
     assert "pick_folder" in js
@@ -101,6 +128,55 @@ def test_startup_focus_still_preserved() -> None:
     boot = js[js.index("async function bootstrap()") : js.index("async function refreshStatus()")]
     assert "showLauncher({ focusSearch: false })" in boot
     assert "el.chatInput.focus()" in boot
+
+
+def test_ui_codex_dedupe_and_cancel_does_not_chain_folder() -> None:
+    js = APP_JS.read_text(encoding="utf-8")
+    html = APP_HTML.read_text(encoding="utf-8")
+
+    # 取消文件对话框不得追加文件夹对话框
+    pick_fn = js[
+        js.index("async function pickFilesAndFolders()") : js.index("async function runPlusAction")
+    ]
+    assert "pick_folder" not in pick_fn
+
+    # 侧栏：保留新聊天 / 项目+ / 手机遥控 / 主题；去掉资料库、代码审查、更多、品牌下拉
+    assert 'id="btn-new-thread"' in html
+    assert 'id="btn-add-project"' in html
+    assert 'id="btn-footer-connection"' in html
+    assert 'id="btn-theme-toggle"' in html
+    assert 'id="brand-mark"' in html
+    assert 'id="btn-nav-library"' not in html
+    assert 'id="btn-nav-review"' not in html
+    assert 'id="btn-nav-more"' not in html
+    assert 'id="more-menu"' not in html
+    assert 'id="btn-brand"' not in html
+    assert 'id="brand-menu"' not in html
+    assert 'id="btn-connection"' not in html
+    assert 'id="btn-show-workdir"' not in html
+    assert 'id="btn-menu-theme"' not in html
+    assert 'id="btn-menu-refresh"' not in html
+
+    # 菜单去重
+    assert 'data-action="switch-workdir"' not in html
+    assert 'data-action="phone-pair"' not in html
+    assert 'data-action="toggle-theme"' not in html
+    assert 'data-action="refresh-workspace"' in html
+    assert 'data-action="open-review"' in html
+    assert 'data-action="help-plugins"' in html
+
+    # 项目 + 走原生文件夹对话框
+    assert "addProjectFolderFromSidebar" in js
+    assert "pick_folder" in js[js.index("async function addProjectFolderFromSidebar()") :]
+
+    # 帮助 → 已启用工具与插件：仅对话框，不打开插件页
+    help_case = js[js.index('case "help-plugins"') : js.index('case "help-status"')]
+    assert "showHelp(" in help_case
+    assert "openTab(" not in help_case
+
+    # 插件页不再放手机遥控卡片
+    plugins_fn = js[js.index("function renderPlugins()") : js.index("function termAppend")]
+    assert "手机遥控" not in plugins_fn
 
 
 # ---------- attachments API ----------
@@ -456,12 +532,13 @@ def test_desktop_bridge_pick_files_and_folder(tmp_path: Path, monkeypatch: pytes
     window = MagicMock()
     bridge.bind_window(window)
 
-    window.create_file_dialog.return_value = [str(small), str(big)]
+    window.create_file_dialog.return_value = [str(small), str(big), str(folder)]
     result = bridge.pick_files()
     assert len(result["files"]) == 1
     assert result["files"][0]["name"] == "ok.txt"
     assert base64.b64decode(result["files"][0]["data_b64"]) == b"hello"
     assert any(s["name"] == "big.bin" for s in result["skipped"])
+    assert result["folders"] == [str(folder.resolve())]
 
     window.create_file_dialog.return_value = [str(folder)]
     picked = bridge.pick_folder()
@@ -492,9 +569,9 @@ def test_open_desktop_window_registers_js_api(monkeypatch: pytest.MonkeyPatch) -
     assert isinstance(captured["kwargs"]["js_api"], DesktopBridge)
 
 
-def test_version_bumped_to_0_5_3() -> None:
+def test_version_bumped_to_0_5_4() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     from lingshu import __version__
 
-    assert 'version = "0.5.3"' in text
-    assert __version__ == "0.5.3"
+    assert 'version = "0.5.4"' in text
+    assert __version__ == "0.5.4"

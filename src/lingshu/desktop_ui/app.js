@@ -38,6 +38,7 @@
     pendingWorkspacePaths: [],
     composerPlusOpen: false,
     composerPlusMode: "menu",
+    atMentionActive: false,
     pickerPath: "",
     pickerQuery: "",
     pickerItems: [],
@@ -73,7 +74,6 @@
     chatForm: document.getElementById("chat-form"),
     btnNew: document.getElementById("btn-new-thread"),
     btnWorkdir: document.getElementById("btn-workdir"),
-    btnConnection: document.getElementById("btn-connection"),
     btnFooterConnection: document.getElementById("btn-footer-connection"),
     btnInterrupt: document.getElementById("btn-interrupt"),
     btnRefreshDiff: document.getElementById("btn-refresh-diff"),
@@ -101,16 +101,11 @@
     emptyState: document.getElementById("empty-state"),
     emptyTitle: document.getElementById("empty-title"),
     workdirEditor: document.getElementById("workdir-editor"),
-    btnShowWorkdir: document.getElementById("btn-show-workdir"),
     btnToggleSidebar: document.getElementById("btn-toggle-sidebar"),
     btnToggleReview: document.getElementById("btn-toggle-review"),
     btnCloseReview: document.getElementById("btn-close-review"),
     btnNavBack: document.getElementById("btn-nav-back"),
     btnNavForward: document.getElementById("btn-nav-forward"),
-    btnBrand: document.getElementById("btn-brand"),
-    brandMenu: document.getElementById("brand-menu"),
-    brandWorkdir: document.getElementById("brand-workdir"),
-    brandProjectList: document.getElementById("brand-project-list"),
     brandWrap: document.querySelector(".brand-wrap"),
     reviewSummary: document.getElementById("review-summary"),
     diffViewStats: document.getElementById("diff-view-stats"),
@@ -124,13 +119,7 @@
     searchInput: document.getElementById("search-input"),
     btnNotify: document.getElementById("btn-notify"),
     btnAddProject: document.getElementById("btn-add-project"),
-    btnNavLibrary: document.getElementById("btn-nav-library"),
-    btnNavReview: document.getElementById("btn-nav-review"),
     btnNavPlugins: document.getElementById("btn-nav-plugins"),
-    btnNavMore: document.getElementById("btn-nav-more"),
-    moreMenu: document.getElementById("more-menu"),
-    btnMenuTheme: document.getElementById("btn-menu-theme"),
-    btnMenuRefresh: document.getElementById("btn-menu-refresh"),
     btnComposerPlus: document.getElementById("btn-composer-plus"),
     composerPlusWrap: document.getElementById("composer-plus-wrap"),
     composerPlusMenu: document.getElementById("composer-plus-menu"),
@@ -161,6 +150,9 @@
     helpDialog: document.getElementById("help-dialog"),
     helpTitle: document.getElementById("help-title"),
     helpBody: document.getElementById("help-body"),
+    modelCustomDialog: document.getElementById("model-custom-dialog"),
+    modelCustomInput: document.getElementById("model-custom-input"),
+    btnModelCustomCancel: document.getElementById("btn-model-custom-cancel"),
   };
 
   const KIND_LABEL = {
@@ -1301,6 +1293,39 @@
     el.modelSelect.value = cur || options[0];
   }
 
+  function promptCustomModel(initial) {
+    return new Promise((resolve) => {
+      const dialog = el.modelCustomDialog;
+      const input = el.modelCustomInput;
+      if (!dialog || !input) {
+        resolve(null);
+        return;
+      }
+      input.value = String(initial || "");
+      const onClose = () => {
+        dialog.removeEventListener("close", onClose);
+        if (dialog.returnValue === "ok") {
+          const typed = String(input.value || "").trim();
+          resolve(typed || null);
+        } else {
+          resolve(null);
+        }
+      };
+      dialog.addEventListener("close", onClose);
+      if (!dialog.open) dialog.showModal();
+      input.focus();
+      input.select();
+    });
+  }
+
+  if (el.btnModelCustomCancel) {
+    el.btnModelCustomCancel.addEventListener("click", () => {
+      if (el.modelCustomDialog && el.modelCustomDialog.open) {
+        el.modelCustomDialog.close("cancel");
+      }
+    });
+  }
+
   /* ---------- theme / layout ---------- */
 
   function applyTheme(theme) {
@@ -1537,12 +1562,7 @@
 
   function renderPlugins() {
     if (!el.pluginsPanel) return;
-    const devices = (state.status && state.status.device_count) || 0;
     el.pluginsPanel.innerHTML = `
-      <div class="plugin-card">
-        <h3>手机遥控</h3>
-        <p>当前已连接 ${devices} 台设备。可在左下角扫码配对。</p>
-      </div>
       <div class="plugin-card">
         <h3>内置工具</h3>
         <p>灵枢已启用的工作区能力：</p>
@@ -1824,10 +1844,6 @@
     document.querySelectorAll(".menu-dropdown").forEach((n) => {
       n.hidden = true;
     });
-    if (el.brandMenu) el.brandMenu.hidden = true;
-    if (el.brandWrap) el.brandWrap.classList.remove("open");
-    if (el.btnBrand) el.btnBrand.setAttribute("aria-expanded", "false");
-    if (el.moreMenu) el.moreMenu.hidden = true;
   }
 
   function openMenu(name) {
@@ -1838,53 +1854,6 @@
     state.openMenu = name;
     root.classList.add("open");
     dd.hidden = false;
-  }
-
-  function renderBrandProjects() {
-    if (!el.brandProjectList) return;
-    el.brandProjectList.innerHTML = "";
-    const list = (state.projectsCache || []).slice(0, 8);
-    if (!list.length) {
-      const empty = document.createElement("div");
-      empty.className = "muted";
-      empty.style.padding = "6px 10px";
-      empty.textContent = "暂无最近项目";
-      el.brandProjectList.appendChild(empty);
-      return;
-    }
-    for (const p of list) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.title = p.path;
-      btn.appendChild(iconEl("folder"));
-      const name = document.createElement("span");
-      name.className = "project-name";
-      name.textContent = p.name || projectNameFromPath(p.path);
-      btn.appendChild(name);
-      if (p.current) {
-        const mark = document.createElement("span");
-        mark.className = "muted";
-        mark.textContent = "当前";
-        btn.appendChild(mark);
-      }
-      btn.addEventListener("click", () => {
-        closeAllMenus();
-        switchProject(p.path);
-      });
-      el.brandProjectList.appendChild(btn);
-    }
-  }
-
-  function openBrandMenu() {
-    closeAllMenus();
-    if (!el.brandMenu) return;
-    if (el.brandWorkdir) {
-      el.brandWorkdir.textContent = (state.status && state.status.workdir) || "未设置工作目录";
-    }
-    renderBrandProjects();
-    el.brandMenu.hidden = false;
-    if (el.brandWrap) el.brandWrap.classList.add("open");
-    if (el.btnBrand) el.btnBrand.setAttribute("aria-expanded", "true");
   }
 
   function showHelp(title, body) {
@@ -1931,19 +1900,9 @@
         clearChatView();
         el.chatInput.focus();
         break;
-      case "switch-workdir":
-        setSidebarCollapsed(false);
-        if (el.workdirEditor) {
-          el.workdirEditor.hidden = false;
-          el.workdirInput.focus();
-        }
-        break;
       case "open-files":
         openTab("files", "文件");
         loadFiles(state.filesPath).catch((err) => alert(err.message));
-        break;
-      case "phone-pair":
-        onConnectionClick();
         break;
       case "refresh-workspace":
         Promise.all([refreshStatus(), refreshProjects(), refreshDiff(), refreshThreads()]).catch(
@@ -1981,14 +1940,10 @@
         openTab("terminal", "终端");
         if (el.terminalInput) el.terminalInput.focus();
         break;
-      case "toggle-theme":
-        toggleTheme();
-        break;
       case "help-plugins":
-        openTab("plugins", "插件");
         showHelp(
           "已启用工具与插件",
-          `内置工具：\n- ${state.builtinTools.join("\n- ")}\n\n手机遥控：已连接 ${(state.status && state.status.device_count) || 0} 台设备。`
+          `内置工具：\n- ${state.builtinTools.join("\n- ")}\n\n手机遥控：已连接 ${(state.status && state.status.device_count) || 0} 台设备。可在左下角扫码配对。`
         );
         break;
       case "help-status": {
@@ -2188,6 +2143,16 @@
   });
 
   el.chatInput.addEventListener("keydown", (ev) => {
+    if (state.composerPlusOpen && state.composerPlusMode === "picker") {
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Escape") {
+        return;
+      }
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        // 阻止发送；由 document 级 picker 导航选中工作区文件
+        ev.preventDefault();
+        return;
+      }
+    }
     if (ev.key !== "Enter") return;
     if (ev.shiftKey) return;
     if (ev.isComposing || state.composing) return;
@@ -2200,8 +2165,12 @@
   });
   el.chatInput.addEventListener("compositionend", () => {
     state.composing = false;
+    syncAtMentionFromInput();
   });
-  el.chatInput.addEventListener("input", autosizeInput);
+  el.chatInput.addEventListener("input", () => {
+    autosizeInput();
+    if (!state.composing) syncAtMentionFromInput();
+  });
 
   el.btnInterrupt.addEventListener("click", async () => {
     if (!state.threadId) return;
@@ -2223,15 +2192,6 @@
       li.classList.remove("active");
     }
   });
-
-  if (el.btnShowWorkdir) {
-    el.btnShowWorkdir.addEventListener("click", () => {
-      if (!el.workdirEditor) return;
-      el.workdirEditor.hidden = !el.workdirEditor.hidden;
-      if (!el.workdirEditor.hidden) el.workdirInput.focus();
-      if (el.moreMenu) el.moreMenu.hidden = true;
-    });
-  }
 
   el.btnWorkdir.addEventListener("click", async () => {
     const workdir = el.workdirInput.value.trim();
@@ -2255,12 +2215,12 @@
     el.modelSelect.addEventListener("change", async () => {
       let model = el.modelSelect.value;
       if (model === "__custom__") {
-        const typed = window.prompt("输入模型名", (state.status && state.status.model) || "");
-        if (!typed || !typed.trim()) {
+        const typed = await promptCustomModel((state.status && state.status.model) || "");
+        if (!typed) {
           fillModelSelect(state.status && state.status.model);
           return;
         }
-        model = typed.trim();
+        model = typed;
       }
       try {
         await api("/v1/settings", {
@@ -2297,7 +2257,6 @@
       alert(err.message);
     }
   }
-  el.btnConnection.addEventListener("click", onConnectionClick);
   if (el.btnFooterConnection) el.btnFooterConnection.addEventListener("click", onConnectionClick);
 
   if (el.btnToggleSidebar) {
@@ -2315,10 +2274,6 @@
   }
 
   if (el.btnThemeToggle) el.btnThemeToggle.addEventListener("click", toggleTheme);
-  if (el.btnMenuTheme) el.btnMenuTheme.addEventListener("click", () => {
-    toggleTheme();
-    if (el.moreMenu) el.moreMenu.hidden = true;
-  });
 
   if (el.btnSearch) {
     el.btnSearch.addEventListener("click", () => {
@@ -2351,40 +2306,13 @@
 
   if (el.btnAddProject) {
     el.btnAddProject.addEventListener("click", () => {
-      if (el.workdirEditor) {
-        el.workdirEditor.hidden = false;
-        el.workdirInput.focus();
-      }
+      addProjectFolderFromSidebar().catch((err) => alert(err.message || String(err)));
     });
   }
 
-  if (el.btnNavLibrary) {
-    el.btnNavLibrary.addEventListener("click", () => {
-      openTab("library", "资料库");
-      loadLibrary().catch((err) => alert(err.message));
-    });
-  }
-  if (el.btnNavReview) {
-    el.btnNavReview.addEventListener("click", () => {
-      openTab("review", "代码审查");
-    });
-  }
   if (el.btnNavPlugins) {
     el.btnNavPlugins.addEventListener("click", () => {
       openTab("plugins", "插件");
-    });
-  }
-  if (el.btnNavMore) {
-    el.btnNavMore.addEventListener("click", () => {
-      if (el.moreMenu) el.moreMenu.hidden = !el.moreMenu.hidden;
-    });
-  }
-  if (el.btnMenuRefresh) {
-    el.btnMenuRefresh.addEventListener("click", () => {
-      if (el.moreMenu) el.moreMenu.hidden = true;
-      Promise.all([refreshStatus(), refreshProjects(), refreshDiff(), refreshThreads()]).catch(
-        (err) => alert(err.message)
-      );
     });
   }
 
@@ -2396,21 +2324,6 @@
   if (el.btnNavForward) {
     el.btnNavForward.addEventListener("click", () => {
       goNavHistory(1).catch((err) => alert(err.message));
-    });
-  }
-
-  if (el.btnBrand) {
-    el.btnBrand.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      if (el.brandMenu && !el.brandMenu.hidden) closeAllMenus();
-      else openBrandMenu();
-    });
-  }
-  if (el.brandMenu) {
-    el.brandMenu.addEventListener("click", (ev) => {
-      const btn = ev.target.closest("[data-action]");
-      if (!btn) return;
-      runMenuAction(btn.getAttribute("data-action"));
     });
   }
 
@@ -2435,8 +2348,7 @@
   });
 
   document.addEventListener("click", (ev) => {
-    if (ev.target.closest(".menu-root") || ev.target.closest(".brand-wrap")) return;
-    if (ev.target.closest("#more-menu") || ev.target.closest("#btn-nav-more")) return;
+    if (ev.target.closest(".menu-root")) return;
     if (ev.target.closest("#composer-plus-wrap")) return;
     closeAllMenus();
     if (state.composerPlusOpen) closeComposerPlusMenu();
@@ -2498,14 +2410,7 @@
         const entry = state.pickerItems[state.pickerActiveIndex];
         if (!entry) return;
         ev.preventDefault();
-        if (entry.type === "dir") {
-          state.pickerPath = entry.path || entry.name || "";
-          state.pickerQuery = "";
-          if (el.pickerSearch) el.pickerSearch.value = "";
-          loadWorkspacePicker().catch((err) => alert(err.message));
-        } else {
-          addWorkspacePathChip(entry.path || entry.name || "");
-        }
+        chooseWorkspacePickerEntry(entry);
         return;
       }
     }
@@ -2524,6 +2429,7 @@
   function closeComposerPlusMenu({ focusPlus = false } = {}) {
     state.composerPlusOpen = false;
     state.composerPlusMode = "menu";
+    state.atMentionActive = false;
     if (el.composerPlusMenu) el.composerPlusMenu.hidden = true;
     if (el.composerPlusMain) el.composerPlusMain.hidden = false;
     if (el.composerPlusPicker) el.composerPlusPicker.hidden = true;
@@ -2533,6 +2439,7 @@
 
   function openComposerPlusMenu() {
     closeAllMenus();
+    state.atMentionActive = false;
     state.composerPlusOpen = true;
     state.composerPlusMode = "menu";
     state.plusMenuActiveIndex = 0;
@@ -2555,18 +2462,86 @@
     });
   }
 
-  function showWorkspacePicker() {
+  function showWorkspacePicker({ query = "", fromAtMention = false } = {}) {
+    if (!state.composerPlusOpen) {
+      closeAllMenus();
+      state.composerPlusOpen = true;
+      if (el.composerPlusMenu) el.composerPlusMenu.hidden = false;
+      if (el.btnComposerPlus) el.btnComposerPlus.setAttribute("aria-expanded", "true");
+    }
     state.composerPlusMode = "picker";
+    state.atMentionActive = Boolean(fromAtMention);
     state.pickerPath = "";
-    state.pickerQuery = "";
+    state.pickerQuery = query || "";
     state.pickerActiveIndex = 0;
     if (el.composerPlusMain) el.composerPlusMain.hidden = true;
     if (el.composerPlusPicker) el.composerPlusPicker.hidden = false;
     if (el.pickerSearch) {
-      el.pickerSearch.value = "";
-      el.pickerSearch.focus();
+      el.pickerSearch.value = query || "";
+      if (!fromAtMention) el.pickerSearch.focus();
     }
     loadWorkspacePicker().catch((err) => alert(err.message));
+  }
+
+  function atMentionMatch() {
+    if (!el.chatInput) return null;
+    const val = el.chatInput.value;
+    const pos =
+      typeof el.chatInput.selectionStart === "number"
+        ? el.chatInput.selectionStart
+        : val.length;
+    const before = val.slice(0, pos);
+    const match = before.match(/(^|[\s\n])@([^\s@]*)$/);
+    if (!match) return null;
+    const token = match[2] || "";
+    const atIndex = before.length - token.length - 1;
+    return { query: token, atIndex, cursor: pos };
+  }
+
+  function stripAtMentionToken() {
+    if (!el.chatInput) return;
+    const hit = atMentionMatch();
+    if (!hit) return;
+    const val = el.chatInput.value;
+    el.chatInput.value = val.slice(0, hit.atIndex) + val.slice(hit.cursor);
+    const next = hit.atIndex;
+    el.chatInput.setSelectionRange(next, next);
+    autosizeInput();
+  }
+
+  let atMentionTimer = null;
+  function syncAtMentionFromInput() {
+    if (!el.chatInput || state.composing) return;
+    const hit = atMentionMatch();
+    if (!hit) {
+      if (state.atMentionActive) closeComposerPlusMenu();
+      return;
+    }
+    clearTimeout(atMentionTimer);
+    atMentionTimer = setTimeout(() => {
+      if (!state.atMentionActive || state.composerPlusMode !== "picker") {
+        showWorkspacePicker({ query: hit.query, fromAtMention: true });
+        return;
+      }
+      state.pickerQuery = hit.query;
+      if (el.pickerSearch) el.pickerSearch.value = hit.query;
+      loadWorkspacePicker().catch((err) => alert(err.message));
+    }, 80);
+  }
+
+  function chooseWorkspacePickerEntry(entry) {
+    if (!entry) return;
+    if (entry.type === "dir") {
+      state.pickerPath = entry.path || entry.name || "";
+      state.pickerQuery = "";
+      if (el.pickerSearch) el.pickerSearch.value = "";
+      loadWorkspacePicker().catch((err) => alert(err.message));
+      return;
+    }
+    addWorkspacePathChip(entry.path || entry.name || "");
+    if (state.atMentionActive) stripAtMentionToken();
+    closeComposerPlusMenu();
+    if (el.chatInput) el.chatInput.focus();
   }
 
   async function loadWorkspacePicker() {
@@ -2604,20 +2579,42 @@
       btn.appendChild(kind);
       btn.appendChild(name);
       btn.addEventListener("click", () => {
-        if (entry.type === "dir") {
-          state.pickerPath = entry.path || entry.name || "";
-          state.pickerQuery = "";
-          if (el.pickerSearch) el.pickerSearch.value = "";
-          loadWorkspacePicker().catch((err) => alert(err.message));
-        } else {
-          addWorkspacePathChip(entry.path || entry.name || "");
-        }
+        chooseWorkspacePickerEntry(entry);
       });
       el.pickerList.appendChild(btn);
     });
   }
 
-  async function pickFilesViaBridgeOrInput() {
+  async function registerProjectFolders(folders) {
+    const paths = (folders || []).map((p) => String(p || "").trim()).filter(Boolean);
+    if (!paths.length) return;
+    for (const folder of paths) {
+      await api("/v1/projects", {
+        method: "POST",
+        body: JSON.stringify({ path: folder }),
+      });
+    }
+    await refreshStatus();
+    await refreshProjects();
+    alert(paths.length === 1 ? "已添加并切换项目文件夹" : `已添加 ${paths.length} 个项目文件夹`);
+  }
+
+  async function addProjectFolderFromSidebar() {
+    const bridge = window.pywebview && window.pywebview.api;
+    if (bridge && typeof bridge.pick_folder === "function") {
+      const folder = await bridge.pick_folder();
+      if (!folder) return;
+      await registerProjectFolders([folder]);
+      return;
+    }
+    // 浏览器模式：回退到路径输入
+    if (el.workdirEditor) {
+      el.workdirEditor.hidden = false;
+      if (el.workdirInput) el.workdirInput.focus();
+    }
+  }
+
+  async function pickFilesAndFolders() {
     closeComposerPlusMenu();
     const bridge = window.pywebview && window.pywebview.api;
     if (bridge && typeof bridge.pick_files === "function") {
@@ -2625,8 +2622,11 @@
         const result = await bridge.pick_files();
         if (result && result.error) {
           alert(result.error);
+          return;
         }
         const files = (result && result.files) || [];
+        const folders = [...((result && result.folders) || [])];
+        const skipped = (result && result.skipped) || [];
         for (const f of files) {
           try {
             await uploadAttachmentPayload({
@@ -2638,7 +2638,6 @@
             alert(err.message || String(err));
           }
         }
-        const skipped = (result && result.skipped) || [];
         if (skipped.length) {
           alert(
             skipped
@@ -2646,64 +2645,30 @@
               .join("\n")
           );
         }
+        // 取消文件对话框不得再弹出文件夹对话框；文件夹请用侧栏「项目」旁 +
+        if (folders.length) {
+          try {
+            await registerProjectFolders(folders);
+          } catch (err) {
+            alert(err.message || String(err));
+          }
+        }
         return;
       } catch (err) {
         alert(err.message || String(err));
         return;
       }
     }
+    // 浏览器模式：多选文件；项目文件夹仍可通过侧栏工作区路径添加
     if (el.composerFileInput) {
       el.composerFileInput.value = "";
       el.composerFileInput.click();
     }
   }
 
-  async function addProjectFolder() {
-    closeComposerPlusMenu();
-    const bridge = window.pywebview && window.pywebview.api;
-    if (bridge && typeof bridge.pick_folder === "function") {
-      try {
-        const folder = await bridge.pick_folder();
-        if (!folder) return;
-        await api("/v1/projects", {
-          method: "POST",
-          body: JSON.stringify({ path: folder }),
-        });
-        await refreshStatus();
-        await refreshProjects();
-        alert("已添加并切换项目文件夹");
-        return;
-      } catch (err) {
-        alert(err.message || String(err));
-        return;
-      }
-    }
-    // 浏览器模式：露出侧边栏工作区输入
-    if (el.workdirEditor) {
-      el.workdirEditor.hidden = false;
-      if (el.workdirInput) el.workdirInput.focus();
-    }
-  }
-
   async function runPlusAction(action) {
-    if (action === "attach-files") {
-      await pickFilesViaBridgeOrInput();
-      return;
-    }
-    if (action === "attach-workspace") {
-      if (!state.composerPlusOpen) openComposerPlusMenu();
-      showWorkspacePicker();
-      return;
-    }
-    if (action === "add-folder") {
-      await addProjectFolder();
-      return;
-    }
-    if (action === "new-session") {
-      closeComposerPlusMenu();
-      clearChatView();
-      clearPendingAttachments();
-      if (el.chatInput) el.chatInput.focus();
+    if (action === "attach-files-folders") {
+      await pickFilesAndFolders();
     }
   }
 
@@ -2736,6 +2701,11 @@
         parts.pop();
         state.pickerPath = parts.join("/");
         loadWorkspacePicker().catch((err) => alert(err.message));
+        return;
+      }
+      if (state.atMentionActive) {
+        closeComposerPlusMenu();
+        if (el.chatInput) el.chatInput.focus();
         return;
       }
       state.composerPlusMode = "menu";

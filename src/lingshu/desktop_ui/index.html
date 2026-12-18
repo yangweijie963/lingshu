@@ -25,10 +25,8 @@
             <button type="button" class="menu-trigger" id="menu-file">文件</button>
             <div class="menu-dropdown" id="menu-file-dd" hidden>
               <button type="button" data-action="new-chat">新聊天<span class="menu-accel">Ctrl+N</span></button>
-              <button type="button" data-action="switch-workdir">切换工作目录…</button>
               <button type="button" data-action="open-files">打开工作区文件</button>
               <div class="menu-sep"></div>
-              <button type="button" data-action="phone-pair">手机遥控配对</button>
               <button type="button" data-action="refresh-workspace">刷新工作区</button>
             </div>
           </div>
@@ -49,8 +47,6 @@
               <button type="button" data-action="toggle-review">显示/隐藏右侧工作台</button>
               <button type="button" data-action="open-review">打开代码审查</button>
               <button type="button" data-action="open-terminal">打开终端</button>
-              <div class="menu-sep"></div>
-              <button type="button" data-action="toggle-theme">切换深浅色主题</button>
             </div>
           </div>
           <div class="menu-root" data-menu="help">
@@ -69,18 +65,7 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-top">
         <div class="brand-wrap">
-          <button type="button" class="brand-btn" id="btn-brand" title="灵枢" aria-haspopup="true" aria-expanded="false">
-            <span class="brand-mark">灵枢</span><span class="brand-caret">⌄</span>
-          </button>
-          <div class="brand-menu" id="brand-menu" hidden>
-            <div class="brand-menu-head muted" id="brand-workdir">工作目录</div>
-            <div class="brand-menu-label">最近项目</div>
-            <div id="brand-project-list" class="brand-project-list"></div>
-            <div class="menu-sep"></div>
-            <button type="button" data-action="switch-workdir">切换/添加工作目录</button>
-            <button type="button" data-action="phone-pair">手机遥控</button>
-            <button type="button" data-action="toggle-theme">切换深浅色主题</button>
-          </div>
+          <span class="brand-mark" id="brand-mark" title="灵枢">灵枢</span>
         </div>
         <div class="sidebar-top-actions">
           <button type="button" class="icon-btn" id="btn-notify" title="待审批" aria-label="待审批">
@@ -97,18 +82,7 @@
 
       <nav class="sidebar-nav">
         <button type="button" class="nav-item" id="btn-new-thread"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 12.8 4 9.2 11.4 1.8a1.4 1.4 0 0 1 2 2L6.8 12l-3.6.8Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.8 3.4 12.6 6.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg></span>新聊天</button>
-        <button type="button" class="nav-item" id="btn-nav-library"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h4.2a2 2 0 0 1 2 2V13l-2.1-.9L5 13V4.5a2 2 0 0 0-2-2Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M13 2.5H8.8a2 2 0 0 0-2 2V13l2.1-.9L11 13V4.5a2 2 0 0 1 2-2Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/></svg></span>资料库</button>
-        <button type="button" class="nav-item" id="btn-nav-review"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.2h9" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/><path d="M3.5 6.4h6.5" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/><path d="M3.5 9.6h9" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/><path d="M3.5 12.8h5" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg></span>代码审查</button>
         <button type="button" class="nav-item" id="btn-nav-plugins"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="8.9" y="2.4" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="2.4" y="8.9" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/><rect x="8.9" y="8.9" width="4.6" height="4.6" rx="1" stroke="currentColor" fill="none" stroke-width="1.6"/></svg></span>插件</button>
-        <div class="nav-more-wrap">
-          <button type="button" class="nav-item" id="btn-nav-more"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/></svg></span>更多</button>
-          <div class="more-menu" id="more-menu" hidden>
-            <button type="button" id="btn-menu-theme">切换深浅主题</button>
-            <button type="button" id="btn-connection">手机遥控</button>
-            <button type="button" id="btn-show-workdir">切换工作目录</button>
-            <button type="button" id="btn-menu-refresh">刷新工作区</button>
-          </div>
-        </div>
       </nav>
 
       <div class="sidebar-section">
@@ -182,11 +156,7 @@
                   <button type="button" class="icon-btn" id="btn-composer-plus" title="快捷" aria-haspopup="menu" aria-expanded="false">+</button>
                   <div id="composer-plus-menu" class="composer-plus-menu" role="menu" hidden>
                     <div id="composer-plus-main" class="composer-plus-main">
-                      <button type="button" role="menuitem" data-plus-action="attach-files">文件和图片…</button>
-                      <button type="button" role="menuitem" data-plus-action="attach-workspace">引用工作区文件…</button>
-                      <button type="button" role="menuitem" data-plus-action="add-folder">添加项目文件夹…</button>
-                      <div class="menu-sep" role="separator"></div>
-                      <button type="button" role="menuitem" data-plus-action="new-session">新建会话</button>
+                      <button type="button" role="menuitem" data-plus-action="attach-files-folders">文件和文件夹</button>
                     </div>
                     <div id="composer-plus-picker" class="composer-plus-picker" hidden>
                       <div class="picker-head">
@@ -347,6 +317,21 @@
       <menu>
         <button type="button" class="btn danger" id="btn-reject">拒绝</button>
         <button type="button" class="btn primary" id="btn-approve">批准</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="model-custom-dialog">
+    <form method="dialog" class="dialog-card" id="model-custom-form">
+      <h2>自定义模型</h2>
+      <p class="muted">输入要使用的模型名称</p>
+      <label class="dialog-field">
+        <span>模型名</span>
+        <input id="model-custom-input" type="text" autocomplete="off" placeholder="例如 openai/gpt-4o" />
+      </label>
+      <menu>
+        <button type="button" class="btn ghost" id="btn-model-custom-cancel">取消</button>
+        <button type="submit" class="btn primary" value="ok">确定</button>
       </menu>
     </form>
   </dialog>

@@ -353,21 +353,22 @@ class DesktopBridge:
         self._window = window
 
     def pick_files(self) -> dict[str, Any]:
-        """打开原生多选文件对话框，返回 ``{files: [...], skipped: [...]}``。
+        """打开原生多选文件对话框，返回 ``{files, folders, skipped}``。
 
         每个文件：``{name, size, mime, data_b64}``。超过 10MB 的进入 skipped。
+        若平台允许选中目录，路径会出现在 ``folders``（供注册为项目文件夹）。
         """
         import base64
         import mimetypes
 
         window = self._window
         if window is None:
-            return {"error": "窗口未就绪", "files": [], "skipped": []}
+            return {"error": "窗口未就绪", "files": [], "folders": [], "skipped": []}
 
         try:
             import webview  # type: ignore
         except ImportError:
-            return {"error": "未安装 pywebview", "files": [], "skipped": []}
+            return {"error": "未安装 pywebview", "files": [], "folders": [], "skipped": []}
 
         dialog = getattr(webview, "FileDialog", None)
         if dialog is not None:
@@ -375,7 +376,7 @@ class DesktopBridge:
         else:
             dialog_type = getattr(webview, "OPEN_DIALOG", None)
         if dialog_type is None:
-            return {"error": "当前 pywebview 不支持文件对话框", "files": [], "skipped": []}
+            return {"error": "当前 pywebview 不支持文件对话框", "files": [], "folders": [], "skipped": []}
 
         try:
             result = window.create_file_dialog(dialog_type, allow_multiple=True)
@@ -383,16 +384,20 @@ class DesktopBridge:
             # 部分版本用 file_types 位置参数签名不同
             result = window.create_file_dialog(dialog_type, True)
         except Exception as exc:
-            return {"error": str(exc), "files": [], "skipped": []}
+            return {"error": str(exc), "files": [], "folders": [], "skipped": []}
 
         if not result:
-            return {"files": [], "skipped": []}
+            return {"files": [], "folders": [], "skipped": []}
 
         paths = result if isinstance(result, (list, tuple)) else [result]
         files: list[dict[str, Any]] = []
+        folders: list[str] = []
         skipped: list[dict[str, Any]] = []
         for raw in paths:
             path = Path(str(raw))
+            if path.is_dir():
+                folders.append(str(path.resolve()))
+                continue
             if not path.is_file():
                 skipped.append({"name": path.name, "reason": "不是文件"})
                 continue
@@ -424,7 +429,7 @@ class DesktopBridge:
                     "data_b64": base64.b64encode(data).decode("ascii"),
                 }
             )
-        return {"files": files, "skipped": skipped}
+        return {"files": files, "folders": folders, "skipped": skipped}
 
     def pick_folder(self) -> str | None:
         """打开原生文件夹对话框，返回选中路径或 ``None``。"""
