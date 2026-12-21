@@ -136,7 +136,9 @@ class Agent:
                 # 先跑完本轮全部 tool_result，再检查中断，避免留下半截 tool_calls
                 assistant_msg: dict[str, Any] = {
                     "role": "assistant",
-                    "content": result.content or None,
+                    # Prefer "" over null: several OpenRouter/free backends reject content:null
+                    # even when tool_calls are present.
+                    "content": result.content or "",
                     "tool_calls": [_tool_call_payload(tc) for tc in result.tool_calls],
                 }
                 self.messages.append(assistant_msg)
