@@ -32,6 +32,10 @@ class PreferencesManager(context: Context) {
     
     val isPaired: Boolean
         get() = !deviceToken.isNullOrBlank()
+
+    var batteryOptPrompted: Boolean
+        get() = prefs.getBoolean(KEY_BATTERY_OPT_PROMPTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_BATTERY_OPT_PROMPTED, value).apply()
     
     fun clearPairing() {
         prefs.edit()
@@ -47,5 +51,6 @@ class PreferencesManager(context: Context) {
         private const val KEY_TOKEN = "token"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_NAME = "device_name"
+        private const val KEY_BATTERY_OPT_PROMPTED = "battery_opt_prompted"
     }
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import queue
 import secrets
 import socket
 import threading
@@ -98,6 +99,21 @@ class PendingApproval:
 
 
 @dataclass
+class ThreadStatusSubscriber:
+    """全局会话状态 SSE 订阅者：serve 侧阻塞读 queue。"""
+
+    queue: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=256))
+    closed: bool = False
+
+    def close(self) -> None:
+        self.closed = True
+        try:
+            self.queue.put_nowait(None)
+        except queue.Full:
+            pass
+
+
+@dataclass
 class QueuedMessage:
     id: str
     text: str
@@ -175,6 +191,8 @@ class LingshuHub:
         self.threads: dict[str, ThreadState] = {}
         self.approvals: dict[str, PendingApproval] = {}
         self._lock = threading.Lock()
+        # 全局会话状态 SSE 订阅（手机端真后台推送）
+        self._status_subscribers: list[ThreadStatusSubscriber] = []
         # 配对失败锁定按来源（如客户端 IP），避免一人输错锁死所有人
         self._pair_failures: dict[str, int] = {}
         self._pair_locked_until: dict[str, float] = {}
@@ -320,6 +338,71 @@ class LingshuHub:
         with self._lock:
             items = list(self.threads.values())
         return [self._thread_summary(t) for t in sorted(items, key=lambda x: x.created_at, reverse=True)]
+
+    def subscribe_thread_status(self) -> ThreadStatusSubscriber:
+        sub = ThreadStatusSubscriber()
+        with self._lock:
+            self._status_subscribers.append(sub)
+        return sub
+
+    def unsubscribe_thread_status(self, sub: ThreadStatusSubscriber) -> None:
+        sub.close()
+        with self._lock:
+            self._status_subscribers = [s for s in self._status_subscribers if s is not sub]
+
+    def _broadcast_thread_status(
+        self,
+        *,
+        thread_id: str,
+        title: str,
+        status: str,
+        prev_status: str | None,
+        approval_id: str | None = None,
+        reason: str | None = None,
+    ) -> None:
+        if prev_status is not None and prev_status == status:
+            return
+        payload: dict[str, Any] = {
+            "thread_id": thread_id,
+            "title": title,
+            "status": status,
+            "prev_status": prev_status,
+            "updated_at": time.time(),
+        }
+        if approval_id:
+            payload["approval_id"] = approval_id
+        if reason:
+            payload["summary"] = reason
+        with self._lock:
+            subs = list(self._status_subscribers)
+        for sub in subs:
+            if sub.closed:
+                continue
+            try:
+                sub.queue.put_nowait(payload)
+            except queue.Full:
+                try:
+                    _ = sub.queue.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    sub.queue.put_nowait(payload)
+                except queue.Full:
+                    pass
+
+    def _emit_status(self, state: ThreadState, prev_status: str | None, **extra: Any) -> None:
+        with state.lock:
+            tid = state.id
+            title = state.title
+            status = state.status
+        self._broadcast_thread_status(
+            thread_id=tid,
+            title=title,
+            status=status,
+            prev_status=prev_status,
+            approval_id=extra.get("approval_id"),
+            reason=extra.get("reason"),
+        )
 
     def create_thread(self, title: str = "") -> dict[str, Any]:
         tid = uuid.uuid4().hex[:12]
@@ -486,6 +569,7 @@ class LingshuHub:
             if state.title in {"新会话", ""}:
                 state.title = (title_src or "新会话")[:40]
             busy = state.status in {"running", "waiting_approval"}
+            prev_status = state.status
             if busy:
                 item = QueuedMessage(
                     id=uuid.uuid4().hex[:10],
@@ -504,6 +588,7 @@ class LingshuHub:
             self._push(state, "queued", queued.as_dict())
             self._push(state, "queue_updated", {"queue": [q.as_dict() for q in list(state.queue)]})
             return self._thread_summary(state)
+        self._emit_status(state, prev_status)
         worker = threading.Thread(
             target=self._run_ask,
             args=(state, text, att_ids, ws_paths),
@@ -572,27 +657,35 @@ class LingshuHub:
             else:
                 agent.ask(text)
             with state.lock:
+                prev_status = state.status
                 state.status = "idle"
                 state.cancel.clear()
                 if state.agent is not None:
                     state.saved_messages = list(state.agent.messages)
+            self._emit_status(state, prev_status)
             self._push(state, "done", {"ok": True})
         except AgentInterrupted:
             with state.lock:
+                prev_status = state.status
                 state.status = "idle"
                 state.cancel.clear()
                 if state.agent is not None:
                     state.saved_messages = list(state.agent.messages)
+            self._emit_status(state, prev_status)
             self._push(state, "interrupted", {"ok": True, "message": "任务已中断"})
         except LLMError as exc:
             with state.lock:
+                prev_status = state.status
                 state.status = "error"
                 state.cancel.clear()
+            self._emit_status(state, prev_status)
             self._push(state, "error", {"message": str(exc)})
         except Exception as exc:
             with state.lock:
+                prev_status = state.status
                 state.status = "error"
                 state.cancel.clear()
+            self._emit_status(state, prev_status)
             self._push(state, "error", {"message": redact_text(str(exc))})
         finally:
             self._drain_queue(state)
@@ -608,11 +701,13 @@ class LingshuHub:
             if not state.queue:
                 return
             next_item = state.queue.pop(0)
+            prev_status = state.status
             state.cancel.clear()
             state.status = "running"
         if next_item is None:
             return
         self._persist_threads()
+        self._emit_status(state, prev_status)
         self._push(state, "queue_updated", {"queue": [q.as_dict() for q in list(state.queue)]})
         worker = threading.Thread(
             target=self._run_ask,
@@ -887,8 +982,15 @@ class LingshuHub:
         with self._lock:
             self.approvals[pending.id] = pending
         with state.lock:
+            prev_status = state.status
             state.status = "waiting_approval"
         self._persist_threads()
+        self._emit_status(
+            state,
+            prev_status,
+            approval_id=pending.id,
+            reason=reason,
+        )
         self._push(state, "approval", {"id": pending.id, "reason": reason})
         # 分段等待，便于中断时尽快返回
         deadline = time.time() + 300
@@ -902,11 +1004,13 @@ class LingshuHub:
         with self._lock:
             self.approvals.pop(pending.id, None)
         with state.lock:
+            prev_status = state.status
             if state.cancel.is_set():
                 # 中断路径由 _run_ask 置 idle；此处保持 running 直到 Agent 抛出
                 state.status = "running"
             else:
                 state.status = "running"
+        self._emit_status(state, prev_status)
         allowed = bool(pending.event.is_set() and pending.allowed and not state.cancel.is_set())
         self._push(state, "approval_resolved", {"id": pending.id, "allowed": allowed})
         return allowed

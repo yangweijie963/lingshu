@@ -139,6 +139,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/threads":
             self._json(200, {"threads": hub.list_threads()})
             return
+        if path == "/v1/threads/stream":
+            # 必须在 /v1/threads/{id}/... 之前匹配，避免 tid="stream"
+            self._sse_threads_stream(hub)
+            return
         if path == "/v1/workspace/diff":
             scope = (qs.get("scope") or ["unstaged"])[0]
             payload = hub.workspace_diff(scope=str(scope or "unstaged"))
@@ -646,6 +650,58 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             # 长轮询客户端断开时避免堆栈噪音
             return
+
+    def _sse_write(
+        self,
+        event: str | None = None,
+        data: dict[str, Any] | None = None,
+        *,
+        comment: str | None = None,
+    ) -> None:
+        chunks: list[str] = []
+        if comment is not None:
+            chunks.append(f": {comment}\n\n")
+        else:
+            if event:
+                chunks.append(f"event: {event}\n")
+            blob = json.dumps(data or {}, ensure_ascii=False)
+            chunks.append(f"data: {blob}\n\n")
+        self.wfile.write("".join(chunks).encode("utf-8"))
+        self.wfile.flush()
+
+    def _sse_threads_stream(self, hub: Any) -> None:
+        """全局会话状态 SSE：snapshot + thread_status + keepalive 注释。"""
+        import queue as _queue
+        import time as _time
+
+        sub = hub.subscribe_thread_status()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self._sse_write("snapshot", {"threads": hub.list_threads()})
+            last_ka = _time.monotonic()
+            while not sub.closed:
+                try:
+                    item = sub.queue.get(timeout=1.0)
+                except _queue.Empty:
+                    item = None
+                if item is None:
+                    if sub.closed:
+                        break
+                else:
+                    self._sse_write("thread_status", item)
+                now = _time.monotonic()
+                if now - last_ka >= 15.0:
+                    self._sse_write(comment="keepalive")
+                    last_ka = now
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+        finally:
+            hub.unsubscribe_thread_status(sub)
 
 
 def create_server(hub: LingshuHub, *, host: str = "0.0.0.0", port: int = 17820) -> LingshuHTTPServer:

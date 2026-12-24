@@ -17,18 +17,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.min
 
 /**
- * 已配对时的 dataSync 前台服务：常驻低打扰通知 + 后台轮询 /v1/threads，
- * 避免 ColorOS 等系统在切后台数秒后冻结进程导致收不到任务/审批通知。
+ * 已配对时的 dataSync 前台服务：
+ * - 主通道：GET /v1/threads/stream SSE（服务端下行可触发 ColorOS 网络唤醒）
+ * - 兜底：低频 GET /v1/threads 轮询 + 每次 SSE 重连后立即拉一次
  */
 class LingshuSyncService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var sseJob: Job? = null
     private var pollJob: Job? = null
     private val repository = LingshuRepository()
+    @Volatile private var sseClient: ThreadStatusSseClient? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -40,7 +45,7 @@ class LingshuSyncService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopPolling()
+                stopWorkers()
                 stopForegroundCompat()
                 stopSelf()
                 return START_NOT_STICKY
@@ -69,20 +74,18 @@ class LingshuSyncService : Service() {
                 }
             )
         } catch (e: Exception) {
-            // Android 12+ 可能禁止从后台启动 FGS；避免崩溃，留给下次前台入口重试
             Log.w(TAG, "startForeground failed: ${e.javaClass.simpleName}: ${e.message}")
             stopSelf()
             return START_NOT_STICKY
         }
 
-        startPolling()
+        startWorkers()
         return START_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        // Android 15+ dataSync 前台服务超时：停止以免系统杀进程/崩溃
         Log.w(TAG, "onTimeout startId=$startId fgsType=$fgsType")
-        stopPolling()
+        stopWorkers()
         stopForegroundCompat()
         stopSelf()
     }
@@ -90,40 +93,101 @@ class LingshuSyncService : Service() {
     @Deprecated("Deprecated in Java")
     override fun onTimeout(startId: Int) {
         Log.w(TAG, "onTimeout(startId)=$startId")
-        stopPolling()
+        stopWorkers()
         stopForegroundCompat()
         stopSelf()
     }
 
     override fun onDestroy() {
-        stopPolling()
+        stopWorkers()
         scope.cancel()
         super.onDestroy()
     }
 
-    private fun startPolling() {
-        if (pollJob?.isActive == true) return
-        pollJob = scope.launch {
-            while (isActive) {
-                val prefs = PreferencesManager(this@LingshuSyncService)
-                if (!prefs.isPaired || prefs.deviceToken.isNullOrBlank()) {
-                    stopForegroundCompat()
-                    stopSelf()
-                    return@launch
-                }
-                ApiClient.setBaseUrl(prefs.host, prefs.port)
-                ApiClient.setToken(prefs.deviceToken)
-                repository.getThreads().onSuccess { threads ->
-                    ThreadStatusTracker.process(applicationContext, threads)
-                }
-                delay(POLL_INTERVAL_MS)
-            }
+    private fun startWorkers() {
+        if (sseJob?.isActive != true) {
+            sseJob = scope.launch { runSseLoop() }
+        }
+        if (pollJob?.isActive != true) {
+            pollJob = scope.launch { runPollFallback() }
         }
     }
 
-    private fun stopPolling() {
+    private fun stopWorkers() {
+        sseClient?.stop()
+        sseClient = null
+        sseJob?.cancel()
+        sseJob = null
         pollJob?.cancel()
         pollJob = null
+    }
+
+    private suspend fun runSseLoop() {
+        var backoffMs = 1_000L
+        while (currentCoroutineContext().isActive) {
+            val prefs = PreferencesManager(this@LingshuSyncService)
+            if (!prefs.isPaired || prefs.deviceToken.isNullOrBlank()) {
+                stopForegroundCompat()
+                stopSelf()
+                return
+            }
+            ApiClient.setBaseUrl(prefs.host, prefs.port)
+            ApiClient.setToken(prefs.deviceToken)
+            val baseUrl = "http://${prefs.host}:${prefs.port}"
+            val token = prefs.deviceToken!!
+
+            // 重连成功前先拉一次，兜底漏网状态
+            syncThreadsOnce()
+
+            var disconnected = false
+            val client = ThreadStatusSseClient(
+                baseUrl = baseUrl,
+                token = token,
+                onSnapshot = { threads ->
+                    ThreadStatusTracker.process(applicationContext, threads)
+                },
+                onStatus = { id, title, status ->
+                    ThreadStatusTracker.processOne(applicationContext, id, title, status)
+                },
+                onDisconnected = { disconnected = true }
+            )
+            sseClient = client
+            try {
+                // OkHttp execute 阻塞；放在 IO 协程里
+                client.runBlocking()
+            } finally {
+                sseClient = null
+            }
+            if (!currentCoroutineContext().isActive) return
+            if (!disconnected) {
+                // 正常 stop
+                return
+            }
+            Log.i(TAG, "SSE reconnect in ${backoffMs}ms")
+            delay(backoffMs)
+            backoffMs = min(backoffMs * 2, 30_000L)
+        }
+    }
+
+    private suspend fun runPollFallback() {
+        while (currentCoroutineContext().isActive) {
+            delay(POLL_FALLBACK_MS)
+            val prefs = PreferencesManager(this@LingshuSyncService)
+            if (!prefs.isPaired || prefs.deviceToken.isNullOrBlank()) {
+                stopForegroundCompat()
+                stopSelf()
+                return
+            }
+            ApiClient.setBaseUrl(prefs.host, prefs.port)
+            ApiClient.setToken(prefs.deviceToken)
+            syncThreadsOnce()
+        }
+    }
+
+    private suspend fun syncThreadsOnce() {
+        repository.getThreads().onSuccess { threads ->
+            ThreadStatusTracker.process(applicationContext, threads)
+        }
     }
 
     private fun stopForegroundCompat() {
@@ -135,7 +199,8 @@ class LingshuSyncService : Service() {
 
     companion object {
         private const val TAG = "LingshuSyncService"
-        private const val POLL_INTERVAL_MS = 3500L
+        /** 兜底轮询：SSE 为主，这里只防漏网，间隔加长 */
+        private const val POLL_FALLBACK_MS = 20_000L
         const val ACTION_STOP = "com.lingshu.action.STOP_SYNC"
 
         fun startIfPaired(context: Context) {
@@ -156,7 +221,6 @@ class LingshuSyncService : Service() {
                 action = ACTION_STOP
             }
             try {
-                // 已在跑时 onStartCommand 会处理 STOP；未启动则无害
                 app.startService(intent)
             } catch (_: Exception) {
             }

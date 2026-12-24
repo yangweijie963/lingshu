@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lingshu.notify.BatteryOptimizationHelper
 import com.lingshu.notify.LingshuSyncService
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -74,6 +75,13 @@ class MainActivity : ComponentActivity() {
                             if (!granted) {
                                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
+                        }
+                        val prefs = PreferencesManager(this@MainActivity)
+                        if (prefs.isPaired) {
+                            BatteryOptimizationHelper.requestIgnoreIfNeeded(
+                                this@MainActivity,
+                                prefs
+                            )
                         }
                     }
                     LingshuApp(
@@ -196,6 +204,7 @@ fun LingshuApp(
                 onPaired = {
                     activePairUri = null
                     LingshuSyncService.startIfPaired(context)
+                    BatteryOptimizationHelper.requestIgnoreIfNeeded(context, prefsManager)
                     navController.navigate("sessions") {
                         popUpTo("pairing") { inclusive = true }
                     }
@@ -522,6 +531,14 @@ fun SessionsScreen(
                             }
                         }
                         Text("工作目录: ${st.workdir}", style = MaterialTheme.typography.bodySmall)
+                        if (!BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(
+                                onClick = { BatteryOptimizationHelper.openRequest(context) }
+                            ) {
+                                Text("允许后台运行（通知）")
+                            }
+                        }
                     }
                 }
             }
