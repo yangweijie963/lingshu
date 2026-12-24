@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lingshu.notify.BatteryOptimizationHelper
 import com.lingshu.notify.LingshuSyncService
+import com.lingshu.notify.OemKeepAliveHelper
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -440,6 +441,12 @@ fun PairingScreen(
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             )
+
+            Spacer(modifier = Modifier.height(24.dp))
+            OemKeepAliveSettingsButton(
+                modifier = Modifier.fillMaxWidth(),
+                outlined = true
+            )
         }
     }
 }
@@ -463,6 +470,10 @@ fun SessionsScreen(
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showModelDialog by remember { mutableStateOf(false) }
     var modelInput by remember { mutableStateOf("") }
+    var oemTipDismissed by remember {
+        mutableStateOf(prefsManager.oemKeepAliveTipDismissed)
+    }
+    val oemGuide = remember { OemKeepAliveHelper.guideLineForDevice() }
     
     LaunchedEffect(Unit) {
         LingshuSyncService.startIfPaired(context)
@@ -501,12 +512,26 @@ fun SessionsScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (!oemTipDismissed) {
+                OemKeepAliveTipBar(
+                    guideLine = oemGuide,
+                    onOpenSettings = { OemKeepAliveHelper.openSettings(context); Unit },
+                    onDismiss = {
+                        prefsManager.oemKeepAliveTipDismissed = true
+                        oemTipDismissed = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+
             // 状态卡片
             status?.let { st ->
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("电脑: ${st.host}", style = MaterialTheme.typography.bodyMedium)
@@ -539,6 +564,29 @@ fun SessionsScreen(
                                 Text("允许后台运行（通知）")
                             }
                         }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OemKeepAliveSettingsButton()
+                        Text(
+                            text = oemGuide,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
+                    }
+                }
+            } ?: run {
+                // status 尚未加载时仍保留入口，方便用户随时进入厂商耗电管理
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        OemKeepAliveSettingsButton()
+                        Text(
+                            text = oemGuide,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
                     }
                 }
             }
@@ -695,6 +743,66 @@ fun SessionsScreen(
                 }
             }
         )
+    }
+}
+
+/** 已配对页可关闭提示条：关闭后 SharedPreferences 记住，入口按钮仍保留。 */
+@Composable
+fun OemKeepAliveTipBar(
+    guideLine: String,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenSettings)
+            ) {
+                Text(
+                    text = "后台通知保活",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = guideLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                )
+            }
+            TextButton(onClick = onOpenSettings) {
+                Text("去设置")
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Default.Close, contentDescription = "关闭提示")
+            }
+        }
+    }
+}
+
+@Composable
+fun OemKeepAliveSettingsButton(
+    modifier: Modifier = Modifier,
+    outlined: Boolean = false
+) {
+    val context = LocalContext.current
+    val onClick: () -> Unit = { OemKeepAliveHelper.openSettings(context); Unit }
+    if (outlined) {
+        OutlinedButton(onClick = onClick, modifier = modifier) {
+            Icon(Icons.Default.Settings, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("后台通知保活设置")
+        }
+    } else {
+        TextButton(onClick = onClick, modifier = modifier) {
+            Text("后台通知保活设置")
+        }
     }
 }
 
