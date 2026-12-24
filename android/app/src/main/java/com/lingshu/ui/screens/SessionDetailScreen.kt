@@ -20,8 +20,8 @@ import androidx.navigation.NavController
 import com.lingshu.repository.LingshuRepository
 import com.lingshu.ui.components.*
 import com.lingshu.ui.theme.lingshuColors
+import com.lingshu.ui.util.ChatEventNormalizer
 import com.lingshu.ui.util.DiffStats
-import com.lingshu.ui.util.EventFormatter
 import com.lingshu.viewmodel.DetailUiState
 import com.lingshu.viewmodel.SessionDetailViewModel
 
@@ -31,9 +31,21 @@ fun SessionDetailScreen(
     threadId: String,
     navController: NavController
 ) {
+    key(threadId) {
+        SessionDetailContent(threadId = threadId, navController = navController)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionDetailContent(
+    threadId: String,
+    navController: NavController
+) {
     val colors = lingshuColors()
-    val repository = remember { LingshuRepository() }
+    val repository = remember(threadId) { LingshuRepository() }
     val viewModel: SessionDetailViewModel = viewModel(
+        key = threadId,
         factory = SessionDetailViewModel.Factory(repository, threadId)
     )
     val uiState by viewModel.uiState.collectAsState()
@@ -46,20 +58,21 @@ fun SessionDetailScreen(
     val threadStatus by viewModel.threadStatus.collectAsState()
     val queue by viewModel.queue.collectAsState()
 
-    var messageText by remember { mutableStateOf("") }
-    var pendingClear by remember { mutableStateOf<String?>(null) }
-    var selectedTab by remember { mutableStateOf(0) }
-    var expandedDiffPath by remember { mutableStateOf<String?>(null) }
+    var messageText by remember(threadId) { mutableStateOf("") }
+    var pendingClear by remember(threadId) { mutableStateOf<String?>(null) }
+    var selectedTab by remember(threadId) { mutableStateOf(0) }
+    var expandedDiffPath by remember(threadId) { mutableStateOf<String?>(null) }
     val busy = threadStatus == "running" || threadStatus == "waiting_approval"
+    val showComposer = selectedTab == 0
 
     val displayEvents = remember(events) {
-        events.filter { EventFormatter.shouldDisplay(it.kind) }
+        ChatEventNormalizer.normalize(events)
     }
     val diffStats = remember(diffFiles) {
         DiffStats.forFiles(diffFiles.map { it.diff })
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(threadId) {
         viewModel.loadDetail()
     }
 
@@ -120,7 +133,7 @@ fun SessionDetailScreen(
             )
         },
         bottomBar = {
-            if (uiState !is DetailUiState.Gone) {
+            if (uiState !is DetailUiState.Gone && showComposer) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -134,33 +147,50 @@ fun SessionDetailScreen(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
-                ComposerBar(
-                    value = messageText,
-                    onValueChange = {
-                        messageText = it
-                        if (sendError != null) viewModel.clearSendError()
-                    },
-                    placeholder = if (busy) "任务进行中，可继续输入…" else "输入任务…",
-                    onSend = {
-                        if (messageText.isNotBlank()) {
-                            val toSend = messageText
-                            pendingClear = toSend
-                            messageText = ""
-                            viewModel.sendMessage(toSend)
-                        }
-                    },
-                    enabledSend = messageText.isNotBlank(),
-                    showStop = busy,
-                    onStop = { viewModel.interrupt() },
-                    queue = queue,
-                    sendError = sendError,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.surfaceElevated)
-                        .imePadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                )
+                    ComposerBar(
+                        value = messageText,
+                        onValueChange = {
+                            messageText = it
+                            if (sendError != null) viewModel.clearSendError()
+                        },
+                        placeholder = if (busy) "任务进行中，可继续输入…" else "输入任务…",
+                        onSend = {
+                            if (messageText.isNotBlank()) {
+                                val toSend = messageText
+                                pendingClear = toSend
+                                messageText = ""
+                                viewModel.sendMessage(toSend)
+                            }
+                        },
+                        enabledSend = messageText.isNotBlank(),
+                        showStop = busy,
+                        onStop = { viewModel.interrupt() },
+                        queue = queue,
+                        sendError = sendError,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surfaceElevated)
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            } else if (uiState !is DetailUiState.Gone && !showComposer) {
+                // 改动 Tab：仍展示待审批卡片（如有），隐藏输入框
+                pendingApprovals.firstOrNull()?.let { approval ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surfaceElevated)
+                            .navigationBarsPadding()
+                    ) {
+                        ApprovalCard(
+                            approval = approval,
+                            onApprove = { viewModel.resolveApproval(approval.id, true) },
+                            onReject = { viewModel.resolveApproval(approval.id, false) },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }
@@ -173,7 +203,7 @@ fun SessionDetailScreen(
                         .padding(padding),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = colors.accent)
+                    CircularProgressIndicator(color = colors.textPrimary)
                 }
             }
             is DetailUiState.Success -> {
@@ -185,14 +215,14 @@ fun SessionDetailScreen(
                     TabRow(
                         selectedTabIndex = selectedTab,
                         containerColor = colors.pageBg,
-                        contentColor = colors.accent,
+                        contentColor = colors.textPrimary,
                         indicator = { tabPositions ->
                             if (selectedTab < tabPositions.size) {
                                 TabRowDefaults.Indicator(
                                     modifier = Modifier
                                         .tabIndicatorOffset(tabPositions[selectedTab])
                                         .height(3.dp),
-                                    color = colors.accent
+                                    color = colors.textPrimary
                                 )
                             }
                         },
@@ -243,7 +273,8 @@ fun SessionDetailScreen(
                         }
                         1 -> {
                             LazyColumn(
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
                                 if (!diffError.isNullOrBlank()) {
                                     item("diff-error") {

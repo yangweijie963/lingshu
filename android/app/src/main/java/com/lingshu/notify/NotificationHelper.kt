@@ -124,13 +124,16 @@ object NotificationHelper {
         }
 
         val intent = Intent(context, MainActivity::class.java).apply {
+            // CLEAR_TOP + SINGLE_TOP：把已存在的 MainActivity 拉到前台并走 onNewIntent
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_THREAD_ID, threadId)
             putExtra(EXTRA_FOCUS_APPROVAL, focusApproval)
         }
+        // requestCode 按会话区分，避免不同 thread 的 PendingIntent extra 被合并覆盖
+        val requestCode = pendingIntentRequestCode(threadId, focusApproval)
         val pending = PendingIntent.getActivity(
             context,
-            threadId.hashCode(),
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -145,6 +148,13 @@ object NotificationHelper {
             .build()
 
         NotificationManagerCompat.from(context).notify(threadId.hashCode(), notification)
+    }
+
+    /** 稳定且按会话区分的 requestCode，避免跨会话 PendingIntent 互相覆盖。 */
+    fun pendingIntentRequestCode(threadId: String, focusApproval: Boolean = false): Int {
+        var code = threadId.hashCode()
+        if (focusApproval) code = code xor 0x5f3759df
+        return code
     }
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)

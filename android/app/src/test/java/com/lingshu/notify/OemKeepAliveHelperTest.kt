@@ -72,10 +72,14 @@ class OemKeepAliveHelperTest {
     }
 
     @Test
-    fun oemIntentSpecs_oppoPrefersOplusBattery() {
+    fun oemIntentSpecs_oppoPrefersPowerControlActivity() {
         val specs = OemKeepAliveHelper.oemIntentSpecs(OemFamily.OPPO_FAMILY, "com.lingshu")
         assertTrue(specs.isNotEmpty())
         assertEquals("com.oplus.battery", specs.first().packageName)
+        assertEquals(
+            "com.oplus.powermanager.fuelgaue.PowerControlActivity",
+            specs.first().className
+        )
         assertTrue(specs.any { it.packageName == "com.coloros.oppoguardelf" })
     }
 

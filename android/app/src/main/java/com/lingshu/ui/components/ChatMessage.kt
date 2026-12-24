@@ -21,25 +21,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import com.lingshu.api.ThreadEvent
 import com.lingshu.ui.theme.lingshuColors
+import com.lingshu.ui.util.ChatEventNormalizer
 import com.lingshu.ui.util.EventFormatter
 
 @Composable
 fun ChatEventItem(
-    event: ThreadEvent,
+    event: ChatEventNormalizer.DisplayEvent,
     modifier: Modifier = Modifier
 ) {
     val kind = event.kind
     if (!EventFormatter.shouldDisplay(kind)) return
 
     val colors = lingshuColors()
-
     if (kind == "approval") return
 
     when {
         EventFormatter.isUser(kind) -> {
-            val body = EventFormatter.messageText(event.payload)
+            val body = event.text.ifBlank { EventFormatter.messageText(event.payload) }
             if (body.isBlank()) return
             BoxWithConstraints(
                 modifier = modifier
@@ -62,7 +61,7 @@ fun ChatEventItem(
             }
         }
         EventFormatter.isAssistantLike(kind) -> {
-            val body = EventFormatter.messageText(event.payload)
+            val body = event.text.ifBlank { EventFormatter.messageText(event.payload) }
             if (body.isBlank()) return
             Box(
                 modifier = modifier
@@ -79,7 +78,9 @@ fun ChatEventItem(
             )
         }
         EventFormatter.isApprovalResolved(kind) -> {
-            val label = EventFormatter.approvalResolvedLabel(event.payload)
+            val label = event.text.ifBlank {
+                EventFormatter.approvalResolvedLabel(event.payload)
+            }
             if (label.isBlank()) return
             Text(
                 text = label,
@@ -89,7 +90,9 @@ fun ChatEventItem(
             )
         }
         EventFormatter.isTerminal(kind) -> {
-            val label = EventFormatter.terminalLabel(kind, event.payload)
+            val label = event.text.ifBlank {
+                EventFormatter.terminalLabel(kind, event.payload)
+            }
             if (label.isBlank()) return
             Text(
                 text = label,
@@ -99,7 +102,7 @@ fun ChatEventItem(
             )
         }
         else -> {
-            val body = EventFormatter.messageText(event.payload)
+            val body = event.text.ifBlank { EventFormatter.messageText(event.payload) }
             if (body.isBlank()) return
             Box(
                 modifier = modifier
@@ -114,13 +117,15 @@ fun ChatEventItem(
 
 @Composable
 private fun ToolEventRow(
-    event: ThreadEvent,
+    event: ChatEventNormalizer.DisplayEvent,
     modifier: Modifier = Modifier
 ) {
     val colors = lingshuColors()
     var expanded by remember(event.id) { mutableStateOf(false) }
-    val summary = EventFormatter.toolSummary(event.kind, event.payload)
-    if (summary.isBlank()) return
+    val summary = event.text.ifBlank {
+        EventFormatter.toolSummary(event.kind, event.payload)
+    }
+    if (summary.isBlank() || summary.contains('{')) return
 
     Column(modifier = modifier.fillMaxWidth()) {
         Text(

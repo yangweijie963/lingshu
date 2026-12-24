@@ -11,12 +11,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.navigation.compose.NavHost
@@ -32,17 +34,19 @@ import com.lingshu.ui.screens.SessionsScreen
 import com.lingshu.ui.screens.SettingsScreen
 import com.lingshu.ui.theme.LingshuTheme
 import com.lingshu.ui.theme.lingshuColors
+import com.lingshu.ui.util.ThreadNavigation
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private val pendingPairUri = MutableStateFlow<String?>(null)
-    private val pendingThreadNav = MutableStateFlow<Pair<String, Boolean>?>(null)
+    private val pendingThreadNav = MutableStateFlow<ThreadNavigation.Request?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         NotificationHelper.ensureChannels(this)
         LingshuSyncService.startIfPaired(this)
+        setIntent(intent)
         pendingPairUri.value = intent?.dataString
         captureNotificationIntent(intent)
 
@@ -105,7 +109,12 @@ class MainActivity : ComponentActivity() {
         val threadId = intent?.getStringExtra(NotificationHelper.EXTRA_THREAD_ID)
         if (!threadId.isNullOrBlank()) {
             val focus = intent.getBooleanExtra(NotificationHelper.EXTRA_FOCUS_APPROVAL, false)
-            pendingThreadNav.value = threadId to focus
+            // 每次通知都写入新 nonce，确保同 thread 重复点击也能触发导航副作用
+            pendingThreadNav.value = ThreadNavigation.Request(
+                threadId = threadId,
+                focusApproval = focus,
+                nonce = System.nanoTime()
+            )
         }
     }
 }
@@ -117,7 +126,7 @@ private fun LingshuApp(
     onAppearanceChanged: (String) -> Unit,
     pendingPairUri: String? = null,
     onPairUriConsumed: () -> Unit = {},
-    pendingThreadNav: Pair<String, Boolean>? = null,
+    pendingThreadNav: ThreadNavigation.Request? = null,
     onThreadNavConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -127,13 +136,19 @@ private fun LingshuApp(
 
     val startDestination = if (prefsManager.isPaired) "sessions" else "pairing"
 
-    LaunchedEffect(pendingThreadNav) {
+    LaunchedEffect(pendingThreadNav?.nonce, pendingThreadNav?.threadId) {
         val nav = pendingThreadNav ?: return@LaunchedEffect
+        if (!ThreadNavigation.shouldNavigate(nav)) {
+            onThreadNavConsumed()
+            return@LaunchedEffect
+        }
         if (!prefsManager.isPaired) {
             onThreadNavConsumed()
             return@LaunchedEffect
         }
-        navController.navigate("session/${nav.first}") {
+        // popUpTo sessions：解决 launchSingleTop 只匹配 destination id、不换 threadId 的问题
+        navController.navigate(ThreadNavigation.sessionRoute(nav.threadId)) {
+            popUpTo("sessions") { inclusive = false }
             launchSingleTop = true
         }
         onThreadNavConsumed()
@@ -160,21 +175,28 @@ private fun LingshuApp(
                 confirmSwitch = null
                 onPairUriConsumed()
             },
-            containerColor = colors.pageBg,
+            containerColor = colors.surfaceElevated,
+            tonalElevation = 0.dp,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             title = { Text("切换到新的电脑？") },
             text = { Text("将用新的连接信息配对；成功前仍保留当前配对。") },
             confirmButton = {
-                Button(onClick = {
-                    val uri = confirmSwitch
-                    confirmSwitch = null
-                    activePairUri = uri
-                    onPairUriConsumed()
-                    navController.navigate("pairing") {
-                        launchSingleTop = true
-                    }
-                }) { Text("切换") }
+                Button(
+                    onClick = {
+                        val uri = confirmSwitch
+                        confirmSwitch = null
+                        activePairUri = uri
+                        onPairUriConsumed()
+                        navController.navigate("pairing") {
+                            launchSingleTop = true
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryButtonBg,
+                        contentColor = colors.primaryButtonFg
+                    )
+                ) { Text("切换") }
             },
             dismissButton = {
                 OutlinedButton(onClick = {

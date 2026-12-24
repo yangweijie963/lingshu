@@ -5,7 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -51,7 +51,7 @@ fun ConnectionStatusStrip(
             modifier = Modifier.weight(1f)
         )
         Icon(
-            imageVector = Icons.Default.Settings,
+            imageVector = Icons.Default.ChevronRight,
             contentDescription = null,
             tint = colors.textSecondary,
             modifier = Modifier.size(18.dp)

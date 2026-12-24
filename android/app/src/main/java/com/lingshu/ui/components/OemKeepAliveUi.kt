@@ -90,8 +90,8 @@ fun OemKeepAliveSettingsSection(
             )
         }
         LingshuOutlinedButton(
-            onClick = { OemKeepAliveHelper.openSettings(context) },
-            text = "厂商耗电管理 / 后台保活",
+            onClick = { OemKeepAliveHelper.openKeepAliveSettings(context) },
+            text = "后台通知保活设置",
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp)

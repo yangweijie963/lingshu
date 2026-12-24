@@ -91,7 +91,6 @@ fun SettingsScreen(
             SettingsSectionTitle("连接")
             val hostPort = "${prefsManager.host}:${prefsManager.port}"
             SettingsRow(label = "电脑地址", value = hostPort)
-            SettingsRow(label = "端口", value = prefsManager.port.toString())
             status?.let { st ->
                 SettingsRow(label = "连接状态", value = "已连接")
                 SettingsRow(label = "当前模型", value = st.model)
@@ -109,7 +108,7 @@ fun SettingsScreen(
                 },
                 modifier = Modifier.padding(horizontal = 16.dp)
             ) {
-                Text("修改当前模型", color = colors.accent)
+                Text("修改当前模型", color = colors.textPrimary)
             }
 
             HairlineDivider()
@@ -141,7 +140,7 @@ fun SettingsScreen(
                             selected = appearance == mode,
                             onClick = null,
                             colors = RadioButtonDefaults.colors(
-                                selectedColor = colors.accent,
+                                selectedColor = colors.textPrimary,
                                 unselectedColor = colors.textSecondary
                             )
                         )
@@ -187,7 +186,8 @@ fun SettingsScreen(
                     viewModel.clearModelSwitchState()
                 }
             },
-            containerColor = colors.pageBg,
+            containerColor = colors.surfaceElevated,
+            tonalElevation = 0.dp,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             title = { Text("切换模型") },
@@ -218,13 +218,14 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = { viewModel.setModel(modelInput) },
-                    enabled = !switching && modelInput.isNotBlank()
+                    enabled = !switching && modelInput.isNotBlank(),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary)
                 ) {
                     if (switching) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = colors.accent
+                            color = colors.textPrimary
                         )
                     } else {
                         Text("确认")
@@ -237,7 +238,8 @@ fun SettingsScreen(
                         showModelDialog = false
                         viewModel.clearModelSwitchState()
                     },
-                    enabled = !switching
+                    enabled = !switching,
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.textSecondary)
                 ) {
                     Text("取消")
                 }
@@ -248,23 +250,30 @@ fun SettingsScreen(
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
-            containerColor = colors.pageBg,
+            containerColor = colors.surfaceElevated,
+            tonalElevation = 0.dp,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             title = { Text("退出配对？") },
             text = { Text("将清除本机配对信息，需重新扫码或填写邀请码。") },
             confirmButton = {
-                TextButton(onClick = {
-                    LingshuSyncService.stop(context)
-                    prefsManager.clearPairing()
-                    showLogoutDialog = false
-                    onLogout()
-                }) {
+                TextButton(
+                    onClick = {
+                        LingshuSyncService.stop(context)
+                        prefsManager.clearPairing()
+                        showLogoutDialog = false
+                        onLogout()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.danger)
+                ) {
                     Text("退出")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLogoutDialog = false }) {
+                TextButton(
+                    onClick = { showLogoutDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.textSecondary)
+                ) {
                     Text("取消")
                 }
             }

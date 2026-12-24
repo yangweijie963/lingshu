@@ -98,6 +98,12 @@ object OemKeepAliveHelper {
     fun oemIntentSpecs(family: OemFamily, appPackage: String): List<IntentSpec> =
         when (family) {
             OemFamily.OPPO_FAMILY -> listOf(
+                // ColorOS 耗电管理入口：优先 PowerControlActivity
+                IntentSpec(
+                    label = "oplus-battery-power-control",
+                    packageName = "com.oplus.battery",
+                    className = "com.oplus.powermanager.fuelgaue.PowerControlActivity"
+                ),
                 IntentSpec(
                     label = "oplus-battery-power-usage",
                     packageName = "com.oplus.battery",
@@ -200,6 +206,9 @@ object OemKeepAliveHelper {
         }
         return opened
     }
+
+    /** Settings / 保活入口别名：优先跳 ColorOS 耗电页，失败回退应用详情。 */
+    fun openKeepAliveSettings(context: Context): String? = openSettings(context)
 
     /**
      * 可注入 [launch] 的纯回退逻辑（不触碰 Log/Intent），供 JVM 单元测试。

@@ -262,7 +262,14 @@ class SessionDetailViewModel(
     }
 
     companion object {
-        private val HIDDEN_EVENT_KINDS = setOf("queued", "queue_updated")
+        private val HIDDEN_EVENT_KINDS = setOf(
+            "queued",
+            "queue_updated",
+            "done",
+            "completed",
+            "turn_completed",
+            "approval"
+        )
 
         fun filterDisplayEvents(events: List<ThreadEvent>): List<ThreadEvent> =
             events.filter { it.kind !in HIDDEN_EVENT_KINDS }
