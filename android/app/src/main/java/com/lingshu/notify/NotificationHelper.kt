@@ -1,6 +1,7 @@
 package com.lingshu.notify
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -17,6 +18,8 @@ import com.lingshu.R
 object NotificationHelper {
     const val CHANNEL_TASK = "lingshu_task"
     const val CHANNEL_APPROVAL = "lingshu_approval"
+    const val CHANNEL_SYNC = "lingshu_sync"
+    const val SYNC_NOTIFICATION_ID = 17820
     const val EXTRA_THREAD_ID = "thread_id"
     const val EXTRA_FOCUS_APPROVAL = "focus_approval"
 
@@ -40,8 +43,19 @@ object NotificationHelper {
         ).apply {
             description = "需要批准的危险命令"
         }
+        val sync = NotificationChannel(
+            CHANNEL_SYNC,
+            "后台同步",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "已连接时在后台同步任务状态"
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
+        }
         manager.createNotificationChannel(task)
         manager.createNotificationChannel(approval)
+        manager.createNotificationChannel(sync)
     }
 
     fun hasPermission(context: Context): Boolean {
@@ -50,6 +64,30 @@ object NotificationHelper {
             context,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun buildSyncOngoingNotification(context: Context): Notification {
+        ensureChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            SYNC_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_SYNC)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("灵枢已连接")
+            .setContentText("正在后台同步任务状态")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(pending)
+            .build()
     }
 
     fun notifyThreadStatus(

@@ -2253,6 +2253,9 @@
     state.pendingApprovalReason = "";
     state.streamNode = null;
     state.streamText = "";
+    // 切到「新聊天」时清掉上一会话的排队条，避免残留「已排队」提示。
+    state.queueItems = [];
+    renderQueueBar();
     closeProcessGroup();
     updateApprovalBanner();
     el.chatLog.innerHTML = "";

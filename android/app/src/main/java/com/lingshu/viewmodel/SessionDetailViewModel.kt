@@ -69,7 +69,7 @@ class SessionDetailViewModel(
             
             val result = repository.getThread(threadId)
             result.onSuccess { detail ->
-                _events.value = detail.events
+                _events.value = filterDisplayEvents(detail.events)
                 _pendingApprovals.value = detail.approvals
                 _threadStatus.value = detail.status
                 _queue.value = detail.queue
@@ -170,11 +170,38 @@ class SessionDetailViewModel(
                                 "较早的事件已截断（截断点 id=${packet.truncatedBeforeId}），界面只显示较新记录。"
                         }
                         val newEvents = packet.events
-                        val currentEvents = _events.value
-                        val allEvents = (currentEvents + newEvents).distinctBy { it.id }
-                        _events.value = allEvents.sortedBy { it.id }
-                        
+                        // 内部排队事件不进消息流，但要同步底部「已排队」栏
                         newEvents.forEach { event ->
+                            when (event.kind) {
+                                "queue_updated" -> {
+                                    val raw = event.payload["queue"]
+                                    _queue.value = parseQueuePayload(raw)
+                                }
+                                "queued" -> {
+                                    // 单条入队：刷新详情队列最稳妥；轻量场景直接追加 id/text
+                                    val id = event.payload["id"] as? String
+                                    val text = event.payload["text"] as? String
+                                    if (id != null && text != null) {
+                                        val exists = _queue.value.any { it.id == id }
+                                        if (!exists) {
+                                            _queue.value = _queue.value + com.lingshu.api.QueuedMessage(
+                                                id = id,
+                                                text = text,
+                                                createdAt = (event.payload["created_at"] as? Number)?.toDouble()
+                                                    ?: 0.0
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val displayNew = filterDisplayEvents(newEvents)
+                        val currentEvents = _events.value
+                        val allEvents = (currentEvents + displayNew).distinctBy { it.id }
+                            .sortedBy { it.id }
+                        _events.value = allEvents
+                        
+                        displayNew.forEach { event ->
                             if (event.kind == "approval") {
                                 val approvalId = (event.payload["id"] as? String) ?: return@forEach
                                 val reason = (event.payload["reason"] as? String) ?: "需要批准"
@@ -190,13 +217,15 @@ class SessionDetailViewModel(
                                 // 拉取最新状态（空闲 / 错误）
                                 repository.getThread(threadId).onSuccess { detail ->
                                     _threadStatus.value = detail.status
+                                    _queue.value = detail.queue
                                     val current = (_uiState.value as? DetailUiState.Success)?.detail
                                     if (current != null) {
                                         _uiState.value = DetailUiState.Success(
                                             current.copy(
                                                 status = detail.status,
                                                 events = allEvents,
-                                                approvals = _pendingApprovals.value
+                                                approvals = _pendingApprovals.value,
+                                                queue = detail.queue
                                             )
                                         )
                                     }
@@ -211,7 +240,8 @@ class SessionDetailViewModel(
                             val updated = current.copy(
                                 events = allEvents,
                                 approvals = _pendingApprovals.value,
-                                status = _threadStatus.value
+                                status = _threadStatus.value,
+                                queue = _queue.value
                             )
                             _uiState.value = DetailUiState.Success(updated)
                         }
@@ -230,6 +260,28 @@ class SessionDetailViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return SessionDetailViewModel(repository, threadId) as T
+        }
+    }
+
+    companion object {
+        private val HIDDEN_EVENT_KINDS = setOf("queued", "queue_updated")
+
+        fun filterDisplayEvents(events: List<ThreadEvent>): List<ThreadEvent> =
+            events.filter { it.kind !in HIDDEN_EVENT_KINDS }
+
+        @Suppress("UNCHECKED_CAST")
+        fun parseQueuePayload(raw: Any?): List<com.lingshu.api.QueuedMessage> {
+            val list = raw as? List<*> ?: return emptyList()
+            return list.mapNotNull { item ->
+                val map = item as? Map<*, *> ?: return@mapNotNull null
+                val id = map["id"] as? String ?: return@mapNotNull null
+                val text = map["text"] as? String ?: ""
+                val created = when (val c = map["created_at"]) {
+                    is Number -> c.toDouble()
+                    else -> 0.0
+                }
+                com.lingshu.api.QueuedMessage(id = id, text = text, createdAt = created)
+            }
         }
     }
 }

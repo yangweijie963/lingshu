@@ -22,7 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lingshu.notify.LingshuSyncService
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -48,6 +50,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.lingshu.notify.NotificationHelper.ensureChannels(this)
+        // 冷启动已配对：拉起 dataSync 前台服务，避免切后台被系统冻结后收不到通知
+        LingshuSyncService.startIfPaired(this)
         pendingPairUri.value = intent?.dataString
         captureNotificationIntent(intent)
         setContent {
@@ -191,6 +195,7 @@ fun LingshuApp(
                 initialPairUri = activePairUri,
                 onPaired = {
                     activePairUri = null
+                    LingshuSyncService.startIfPaired(context)
                     navController.navigate("sessions") {
                         popUpTo("pairing") { inclusive = true }
                     }
@@ -451,6 +456,7 @@ fun SessionsScreen(
     var modelInput by remember { mutableStateOf("") }
     
     LaunchedEffect(Unit) {
+        LingshuSyncService.startIfPaired(context)
         viewModel.loadSessions()
     }
 
@@ -591,6 +597,7 @@ fun SessionsScreen(
             text = { Text("确认要清除配对信息并退出吗？") },
             confirmButton = {
                 TextButton(onClick = {
+                    LingshuSyncService.stop(context)
                     prefsManager.clearPairing()
                     showLogoutDialog = false
                     onLogout()
@@ -783,11 +790,14 @@ fun SessionDetailScreen(
                 title = {
                     Column {
                         Text(
-                            when (val s = uiState) {
+                            text = when (val s = uiState) {
                                 is DetailUiState.Success -> s.detail.title
                                 is DetailUiState.Gone -> "会话已失效"
                                 else -> "会话详情"
-                            }
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium
                         )
                         if (uiState is DetailUiState.Success) {
                             StatusBadge(threadStatus)
@@ -912,7 +922,11 @@ fun SessionDetailScreen(
                                     )
                                 }
                             }
-                            items(events) { event ->
+                            items(
+                                events.filter {
+                                    it.kind != "queued" && it.kind != "queue_updated"
+                                }
+                            ) { event ->
                                 EventItem(event)
                             }
                         }

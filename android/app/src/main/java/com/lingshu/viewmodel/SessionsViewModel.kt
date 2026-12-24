@@ -28,7 +28,6 @@ class SessionsViewModel(
     private val _modelSwitchState = MutableStateFlow<ModelSwitchState>(ModelSwitchState.Idle)
     val modelSwitchState: StateFlow<ModelSwitchState> = _modelSwitchState
 
-    private val lastStatuses = mutableMapOf<String, String>()
     private var statusMonitorStarted = false
 
     init {
@@ -50,7 +49,8 @@ class SessionsViewModel(
             
             val threadsResult = repository.getThreads()
             threadsResult.onSuccess { threads ->
-                maybeNotify(threads)
+                // 与 LingshuSyncService 共用 ThreadStatusTracker，避免前后台重复推送
+                appContext?.let { com.lingshu.notify.ThreadStatusTracker.process(it, threads) }
                 _uiState.value = if (threads.isEmpty()) {
                     SessionsUiState.Empty
                 } else {
@@ -73,7 +73,7 @@ class SessionsViewModel(
                 kotlinx.coroutines.delay(4000)
                 val threadsResult = repository.getThreads()
                 threadsResult.onSuccess { threads ->
-                    maybeNotify(threads)
+                    appContext?.let { com.lingshu.notify.ThreadStatusTracker.process(it, threads) }
                     if (_uiState.value is SessionsUiState.Success || _uiState.value is SessionsUiState.Empty) {
                         _uiState.value = if (threads.isEmpty()) {
                             SessionsUiState.Empty
@@ -83,29 +83,6 @@ class SessionsViewModel(
                     }
                 }
             }
-        }
-    }
-
-    private fun maybeNotify(threads: List<ThreadSummary>) {
-        val ctx = appContext ?: return
-        for (thread in threads) {
-            val prev = lastStatuses[thread.id]
-            val cur = thread.status
-            if (prev != null && prev != cur) {
-                when (cur) {
-                    "waiting_approval", "error", "idle" -> {
-                        if (prev == "running" || prev == "waiting_approval" || cur == "waiting_approval") {
-                            com.lingshu.notify.NotificationHelper.notifyThreadStatus(
-                                ctx,
-                                thread.id,
-                                thread.title,
-                                if (cur == "idle" && prev == "running") "done" else cur
-                            )
-                        }
-                    }
-                }
-            }
-            lastStatuses[thread.id] = cur
         }
     }
     

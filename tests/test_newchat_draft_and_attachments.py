@@ -117,6 +117,10 @@ def test_clear_chat_view_clears_composer_draft_text() -> None:
     composer = _fn_source(js, "clearComposerInput")
     assert 'el.chatInput.value = ""' in composer
 
+    # 切到新聊天时必须清掉排队条，避免残留「已排队」提示
+    assert "state.queueItems = []" in clear_view or "state.queueItems=[]" in clear_view.replace(" ", "")
+    assert "renderQueueBar()" in clear_view
+
 
 def test_send_message_snapshots_attachments_before_ensure_thread() -> None:
     """复现 15c→15d：ensureThread→selectThread→restoreDraft(空) 曾清掉附件。"""
