@@ -62,8 +62,8 @@ object EventFormatter {
             n.contains("write_file") || n == "write" -> "写入文件"
             n.contains("str_replace") || n.contains("edit_file") || n.contains("apply_patch") ||
                 n.contains("search_replace") -> "编辑文件"
-            n.contains("run_command") || n.contains("shell") || n.contains("bash") ||
-                n.contains("exec") || n.contains("command") -> "执行命令"
+            n.contains("run_command") || n.contains("run_shell") || n.contains("shell") ||
+                n.contains("bash") || n.contains("exec") || n.contains("command") -> "执行命令"
             n.contains("list_files") || n.contains("glob") -> "查找文件"
             n.contains("grep") || n.contains("search") -> "搜索代码"
             n.contains("git_status") -> "查看 Git 状态"
@@ -75,7 +75,7 @@ object EventFormatter {
         }
     }
 
-    /** 从 preview / arguments / params 提取人类可读细节；残缺 `{` 返回 null。 */
+    /** 从 preview / arguments / params / output 提取人类可读细节；残缺 `{` 返回 null。 */
     fun extractToolDetail(payload: Map<String, Any>): String? {
         val candidates = listOf(
             payload["preview"],
@@ -93,37 +93,58 @@ object EventFormatter {
     }
 
     fun isIncompleteToolFragment(payload: Map<String, Any>): Boolean {
-        val preview = stringOf(payload["preview"])?.trim().orEmpty()
-        val arguments = payload["arguments"] ?: payload["args"] ?: payload["params"]
-        val argText = stringOf(arguments)?.trim().orEmpty()
-        val probe = preview.ifBlank { argText }
-        if (probe.isEmpty()) {
-            // 仅有工具名、无任何参数时仍可展示；仅当明显是残缺 JSON 时过滤
-            return false
-        }
-        if (probe == "{" || probe == "[" || probe == "{}" || probe == "[]") return true
-        if ((probe.startsWith("{") || probe.startsWith("[")) && !looksLikeCompleteJson(probe)) {
+        val mapArgs = sequenceOf(
+            payload["arguments"],
+            payload["args"],
+            payload["params"],
+            payload["input"]
+        ).firstOrNull { it is Map<*, *> }
+
+        val probes = listOf(
+            stringOf(payload["preview"])?.trim().orEmpty(),
+            stringOf(payload["arguments"] ?: payload["args"] ?: payload["params"])?.trim().orEmpty(),
+            stringOf(payload["output"])?.trim().orEmpty()
+        ).filter { it.isNotEmpty() }
+
+        if (probes.isEmpty() && mapArgs == null) {
+            // 无任何参数 / 结果 → 视为空工具行
             return true
+        }
+        for (probe in probes) {
+            if (probe == "{" || probe == "[" || probe == "{}" || probe == "[]") return true
+            if ((probe.startsWith("{") || probe.startsWith("[")) && !looksLikeCompleteJson(probe)) {
+                return true
+            }
         }
         return false
     }
 
-    /** 工具折叠摘要；残缺分片返回空串（调用方应跳过）。 */
+    /**
+     * 无有效摘要的空工具行（仅工具名、无可读参数/结果）。
+     * 调用方应跳过，避免「执行命令」孤立行。
+     */
+    fun isEmptyToolRow(kind: String, payload: Map<String, Any>): Boolean {
+        if (!isToolLike(kind)) return false
+        if (isIncompleteToolFragment(payload)) return true
+        val detail = extractToolDetail(payload)?.trim().orEmpty()
+        return detail.isBlank()
+    }
+
+    /** 工具折叠摘要；残缺分片 / 空行返回空串（调用方应跳过）。 */
+    @Suppress("UNUSED_PARAMETER")
     fun toolSummary(kind: String, payload: Map<String, Any>): String {
         if (isIncompleteToolFragment(payload)) return ""
         val name = stringOf(payload["name"])?.trim().orEmpty()
         val label = chineseToolName(name)
         val detail = extractToolDetail(payload)?.trim().orEmpty()
-        val cleaned = detail.takeIf { it.isNotBlank() && !it.contains('{') && !it.contains('[') }
-            ?: detail.takeIf { it.isNotBlank() && looksLikePathOrCommand(it) }
-            ?: ""
-        val base = when {
-            cleaned.isNotBlank() -> "$label $cleaned"
-            label.isNotBlank() -> label
-            kind == "tool_result" -> "工具结果"
-            else -> "工具调用"
+        if (detail.isBlank()) return ""
+        // 摘要中禁止出现原始 JSON 括号
+        if (detail.contains('{') || detail.contains('[')) {
+            if (!looksLikePathOrCommand(detail)) return ""
         }
-        return base.replace(Regex("""\s+"""), " ").trim().take(120)
+        val base = "$label $detail"
+        // 仅压缩普通空格/换行；不要把已解析路径里的内容二次改写
+        return base.replace(Regex("""[ \t\r\n]+"""), " ").trim().take(120)
     }
 
     fun toolDetail(payload: Map<String, Any>): String {
@@ -138,10 +159,20 @@ object EventFormatter {
         return parts.joinToString("\n\n").ifBlank { "（无详情）" }
     }
 
+    /** 最终消息 / 非流式：忽略纯空白。 */
     fun messageText(payload: Map<String, Any>): String {
         stringOf(payload["text"])?.takeIf { it.isNotBlank() }?.let { return it }
         stringOf(payload["message"])?.takeIf { it.isNotBlank() }?.let { return it }
         stringOf(payload["reason"])?.takeIf { it.isNotBlank() }?.let { return it }
+        return ""
+    }
+
+    /**
+     * 流式 delta 正文：保留空白/换行分片（如单独的 `\n`），避免代码块闭合后丢换行。
+     */
+    fun deltaText(payload: Map<String, Any>): String {
+        stringOf(payload["text"])?.let { if (it.isNotEmpty()) return it }
+        stringOf(payload["message"])?.let { if (it.isNotEmpty()) return it }
         return ""
     }
 
@@ -176,14 +207,25 @@ object EventFormatter {
         else -> messageText(payload)
     }
 
+    /**
+     * 短路径展示：保留 Windows 反斜杠路径原样（如 review-repo\test.py），
+     * 长 Unix 路径取文件名。
+     */
     fun shortPath(path: String): String {
-        val normalized = path.replace('\\', '/').trim()
-        if (normalized.isBlank()) return ""
-        // glob / 通配符保留原样，避免 **/*.kt 被截成 *.kt
-        if (normalized.contains('*') || normalized.contains('?')) return normalized.take(80)
-        val name = normalized.substringAfterLast('/')
-        return name.ifBlank { normalized }.take(80)
+        val trimmed = path.trim()
+        if (trimmed.isBlank()) return ""
+        if (trimmed.contains('*') || trimmed.contains('?')) return trimmed.take(80)
+        if ('\\' in trimmed) {
+            if (trimmed.length <= 80) return trimmed
+            return trimmed.substringAfterLast('\\').ifBlank { trimmed }.take(80)
+        }
+        val name = trimmed.substringAfterLast('/')
+        return name.ifBlank { trimmed }.take(80)
     }
+
+    /** 空白归一化，用于助手去重比较。 */
+    fun normalizeAssistantText(text: String): String =
+        text.replace(Regex("""\s+"""), " ").trim()
 
     private fun humanizeToolValue(value: Any?): String? {
         when (value) {
@@ -223,6 +265,7 @@ object EventFormatter {
         val cmdKeys = listOf("command", "cmd", "shell", "script")
         for (k in cmdKeys) {
             stringOf(map[k])?.trim()?.takeIf { it.isNotBlank() }?.let {
+                // 命令行保留 Windows 反斜杠，不做 shortPath
                 return it.lineSequence().first().trim().take(80)
             }
         }
@@ -232,7 +275,6 @@ object EventFormatter {
                 return it.take(60)
             }
         }
-        // 不要把整份 Map/JSON 甩出去
         return null
     }
 
@@ -244,7 +286,6 @@ object EventFormatter {
         if (open == '{' && close != '}') return false
         if (open == '[' && close != ']') return false
         if (open != '{' && open != '[') return false
-        // 粗平衡：引号外的括号计数
         var depth = 0
         var inString = false
         var escape = false
@@ -297,12 +338,57 @@ object EventFormatter {
         return out.ifEmpty { null }
     }
 
-    private fun unescapeJson(s: String): String =
-        s.replace("\\\"", "\"")
-            .replace("\\\\", "\\")
-            .replace("\\n", "\n")
-            .replace("\\t", "\t")
-            .replace("\\/", "/")
+    /**
+     * 单次左到右 JSON 字符串反转义。
+     * 严禁先把 `\\` 换成 `\` 再对 `\t`/`\n` 做二次替换（会把 Windows 路径
+     * `review-repo\\test.py` 损坏成 `review-repo` + TAB + `est.py`）。
+     */
+    fun unescapeJson(s: String): String {
+        if (!s.contains('\\')) return s
+        val out = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            if (ch != '\\' || i + 1 >= s.length) {
+                out.append(ch)
+                i++
+                continue
+            }
+            when (val next = s[i + 1]) {
+                '"' -> { out.append('"'); i += 2 }
+                '\\' -> { out.append('\\'); i += 2 }
+                '/' -> { out.append('/'); i += 2 }
+                'n' -> { out.append('\n'); i += 2 }
+                't' -> { out.append('\t'); i += 2 }
+                'r' -> { out.append('\r'); i += 2 }
+                'b' -> { out.append('\b'); i += 2 }
+                'f' -> { out.append('\u000c'); i += 2 }
+                'u' -> {
+                    if (i + 5 < s.length) {
+                        val hex = s.substring(i + 2, i + 6)
+                        val code = hex.toIntOrNull(16)
+                        if (code != null) {
+                            out.append(code.toChar())
+                            i += 6
+                        } else {
+                            out.append('\\')
+                            i++
+                        }
+                    } else {
+                        out.append('\\')
+                        i++
+                    }
+                }
+                else -> {
+                    // 未知转义：保留反斜杠与后续字符（Windows 路径安全）
+                    out.append('\\')
+                    out.append(next)
+                    i += 2
+                }
+            }
+        }
+        return out.toString()
+    }
 
     private fun looksLikePathOrCommand(text: String): Boolean {
         val t = text.trim()
@@ -317,7 +403,6 @@ object EventFormatter {
         null -> null
         is String -> value
         is Number, is Boolean -> value.toString()
-        // Map / List / JSONObject 等复杂结构不直接展示
         else -> null
     }
 }

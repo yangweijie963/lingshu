@@ -145,9 +145,14 @@ class SessionDetailViewModel(
         viewModelScope.launch {
             val result = repository.resolveApproval(approvalId, allow)
             result.onSuccess {
-                _pendingApprovals.value = _pendingApprovals.value.filter { 
-                    it.id != approvalId 
+                _pendingApprovals.value = _pendingApprovals.value.filter {
+                    it.id != approvalId
                 }
+                if (_threadStatus.value == "waiting_approval") {
+                    _threadStatus.value = "running"
+                }
+                // 拉一次详情，确保与电脑端 approvals/status 对齐
+                loadDetail()
             }
         }
     }
@@ -168,80 +173,58 @@ class SessionDetailViewModel(
                             _truncatedNotice.value = "较早的对话记录未完整显示。"
                         }
                         val newEvents = packet.events
-                        // 内部排队事件不进消息流，但要同步底部「已排队」栏
-                        newEvents.forEach { event ->
-                            when (event.kind) {
-                                "queue_updated" -> {
-                                    val raw = event.payload["queue"]
-                                    _queue.value = parseQueuePayload(raw)
-                                }
-                                "queued" -> {
-                                    // 单条入队：刷新详情队列最稳妥；轻量场景直接追加 id/text
-                                    val id = event.payload["id"] as? String
-                                    val text = event.payload["text"] as? String
-                                    if (id != null && text != null) {
-                                        val exists = _queue.value.any { it.id == id }
-                                        if (!exists) {
-                                            _queue.value = _queue.value + com.lingshu.api.QueuedMessage(
-                                                id = id,
-                                                text = text,
-                                                createdAt = (event.payload["created_at"] as? Number)?.toDouble()
-                                                    ?: 0.0
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                        // 控制事件（approval/done 等）必须在过滤前处理，否则前台无法实时出审批卡 / 回 idle
+                        val control = SessionLiveControl.applyEvents(
+                            newEvents,
+                            SessionLiveControl.Snapshot(
+                                pendingApprovals = _pendingApprovals.value,
+                                threadStatus = _threadStatus.value,
+                                queue = _queue.value
+                            )
+                        )
+                        _pendingApprovals.value = control.pendingApprovals
+                        _threadStatus.value = control.threadStatus
+                        _queue.value = control.queue
+                        if (control.shouldRefreshDiff) {
+                            refreshDiff()
                         }
+
                         val displayNew = filterDisplayEvents(newEvents)
                         val currentEvents = _events.value
                         val allEvents = (currentEvents + displayNew).distinctBy { it.id }
                             .sortedBy { it.id }
                         _events.value = allEvents
-                        
-                        displayNew.forEach { event ->
-                            if (event.kind == "approval") {
-                                val approvalId = (event.payload["id"] as? String) ?: return@forEach
-                                val reason = (event.payload["reason"] as? String) ?: "需要批准"
-                                val existing = _pendingApprovals.value.find { it.id == approvalId }
-                                if (existing == null) {
-                                    _pendingApprovals.value = _pendingApprovals.value + ApprovalInfo(approvalId, reason)
-                                }
-                            } else if (event.kind == "approval_resolved") {
-                                val approvalId = (event.payload["id"] as? String) ?: return@forEach
-                                _pendingApprovals.value = _pendingApprovals.value.filter { it.id != approvalId }
-                            } else if (event.kind == "done" || event.kind == "error" || event.kind == "interrupted") {
-                                refreshDiff()
-                                // 拉取最新状态（空闲 / 错误）
-                                repository.getThread(threadId).onSuccess { detail ->
-                                    _threadStatus.value = detail.status
-                                    _queue.value = detail.queue
-                                    val current = (_uiState.value as? DetailUiState.Success)?.detail
-                                    if (current != null) {
-                                        _uiState.value = DetailUiState.Success(
-                                            current.copy(
-                                                status = detail.status,
-                                                events = allEvents,
-                                                approvals = _pendingApprovals.value,
-                                                queue = detail.queue
-                                            )
+
+                        if (control.shouldReloadThread) {
+                            // 对齐服务端最终 status / queue / approvals（done/error/interrupted）
+                            repository.getThread(threadId).onSuccess { detail ->
+                                _threadStatus.value = detail.status
+                                _queue.value = detail.queue
+                                _pendingApprovals.value = detail.approvals
+                                val current = (_uiState.value as? DetailUiState.Success)?.detail
+                                if (current != null) {
+                                    _uiState.value = DetailUiState.Success(
+                                        current.copy(
+                                            status = detail.status,
+                                            events = allEvents,
+                                            approvals = detail.approvals,
+                                            queue = detail.queue
                                         )
-                                    }
+                                    )
                                 }
-                            } else if (event.kind == "tool_result") {
-                                refreshDiff()
                             }
                         }
-                        
+
                         val current = (_uiState.value as? DetailUiState.Success)?.detail
                         if (current != null) {
-                            val updated = current.copy(
-                                events = allEvents,
-                                approvals = _pendingApprovals.value,
-                                status = _threadStatus.value,
-                                queue = _queue.value
+                            _uiState.value = DetailUiState.Success(
+                                current.copy(
+                                    events = allEvents,
+                                    approvals = _pendingApprovals.value,
+                                    status = _threadStatus.value,
+                                    queue = _queue.value
+                                )
                             )
-                            _uiState.value = DetailUiState.Success(updated)
                         }
                     }
             } catch (e: SessionGoneException) {
