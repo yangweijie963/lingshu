@@ -156,12 +156,15 @@ def test_desktop_ui_mentions_diff_and_interrupt(hub_server) -> None:
     with httpx.Client(timeout=5.0) as client:
         page = client.get(f"{base}/app/")
         assert page.status_code == 200
-        assert "btn-interrupt" in page.text
+        # 中断入口收口到输入框发送/停止按钮，不再使用主栏「中断」
+        assert "btn-interrupt" not in page.text
+        assert 'id="btn-send"' in page.text
         assert "diff-file-list" in page.text
         js = client.get(f"{base}/app/app.js")
         assert js.status_code == 200
         assert "/v1/workspace/diff" in js.text
         assert "/interrupt" in js.text
+        assert "interruptThread" in js.text
 
 
 def test_interrupt_idle_thread_rejected(hub_server) -> None:

@@ -73,7 +73,10 @@ def test_connection_and_app_ui(hub_server) -> None:
         page = client.get(f"{base}/app/")
         assert page.status_code == 200
         assert "灵枢" in page.text
-        assert "手机遥控" in page.text
+        # 配对入口收口到「设置 > 连接 > 控制这台电脑」
+        assert "控制这台电脑" in page.text
+        assert "btn-open-settings" in page.text
+        assert "btn-footer-connection" not in page.text
 
         js = client.get(f"{base}/app/app.js")
         assert js.status_code == 200

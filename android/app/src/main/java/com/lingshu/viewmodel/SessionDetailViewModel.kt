@@ -43,8 +43,22 @@ class SessionDetailViewModel(
 
     private val _threadStatus = MutableStateFlow("idle")
     val threadStatus: StateFlow<String> = _threadStatus
+
+    private val _queue = MutableStateFlow<List<com.lingshu.api.QueuedMessage>>(emptyList())
+    val queue: StateFlow<List<com.lingshu.api.QueuedMessage>> = _queue
     
     private var isObservingEvents = false
+
+    init {
+        com.lingshu.notify.NotificationHelper.foregroundThreadId = threadId
+    }
+
+    override fun onCleared() {
+        if (com.lingshu.notify.NotificationHelper.foregroundThreadId == threadId) {
+            com.lingshu.notify.NotificationHelper.foregroundThreadId = null
+        }
+        super.onCleared()
+    }
     
     fun loadDetail() {
         viewModelScope.launch {
@@ -55,14 +69,14 @@ class SessionDetailViewModel(
             
             val result = repository.getThread(threadId)
             result.onSuccess { detail ->
-                _events.value = detail.events
+                _events.value = filterDisplayEvents(detail.events)
                 _pendingApprovals.value = detail.approvals
                 _threadStatus.value = detail.status
+                _queue.value = detail.queue
                 _uiState.value = DetailUiState.Success(detail)
                 _sessionGone.value = false
                 if (detail.truncated) {
-                    _truncatedNotice.value =
-                        "较早的事件已截断（截断点 id=${detail.truncatedBeforeId}），界面只显示较新记录。"
+                    _truncatedNotice.value = "较早的对话记录未完整显示。"
                 }
                 
                 if (!isObservingEvents) {
@@ -101,6 +115,7 @@ class SessionDetailViewModel(
             val result = repository.postMessage(threadId, text)
             result.onSuccess {
                 _threadStatus.value = it.status
+                _queue.value = it.queue
                 loadDetail()
             }.onFailure { error ->
                 // 保留页面与输入，只显示错误
@@ -130,9 +145,14 @@ class SessionDetailViewModel(
         viewModelScope.launch {
             val result = repository.resolveApproval(approvalId, allow)
             result.onSuccess {
-                _pendingApprovals.value = _pendingApprovals.value.filter { 
-                    it.id != approvalId 
+                _pendingApprovals.value = _pendingApprovals.value.filter {
+                    it.id != approvalId
                 }
+                if (_threadStatus.value == "waiting_approval") {
+                    _threadStatus.value = "running"
+                }
+                // 拉一次详情，确保与电脑端 approvals/status 对齐
+                loadDetail()
             }
         }
     }
@@ -150,54 +170,61 @@ class SessionDetailViewModel(
                     }
                     .collect { packet ->
                         if (packet.truncated) {
-                            _truncatedNotice.value =
-                                "较早的事件已截断（截断点 id=${packet.truncatedBeforeId}），界面只显示较新记录。"
+                            _truncatedNotice.value = "较早的对话记录未完整显示。"
                         }
                         val newEvents = packet.events
+                        // 控制事件（approval/done 等）必须在过滤前处理，否则前台无法实时出审批卡 / 回 idle
+                        val control = SessionLiveControl.applyEvents(
+                            newEvents,
+                            SessionLiveControl.Snapshot(
+                                pendingApprovals = _pendingApprovals.value,
+                                threadStatus = _threadStatus.value,
+                                queue = _queue.value
+                            )
+                        )
+                        _pendingApprovals.value = control.pendingApprovals
+                        _threadStatus.value = control.threadStatus
+                        _queue.value = control.queue
+                        if (control.shouldRefreshDiff) {
+                            refreshDiff()
+                        }
+
+                        val displayNew = filterDisplayEvents(newEvents)
                         val currentEvents = _events.value
-                        val allEvents = (currentEvents + newEvents).distinctBy { it.id }
-                        _events.value = allEvents.sortedBy { it.id }
-                        
-                        newEvents.forEach { event ->
-                            if (event.kind == "approval") {
-                                val approvalId = (event.payload["id"] as? String) ?: return@forEach
-                                val reason = (event.payload["reason"] as? String) ?: "需要批准"
-                                val existing = _pendingApprovals.value.find { it.id == approvalId }
-                                if (existing == null) {
-                                    _pendingApprovals.value = _pendingApprovals.value + ApprovalInfo(approvalId, reason)
-                                }
-                            } else if (event.kind == "approval_resolved") {
-                                val approvalId = (event.payload["id"] as? String) ?: return@forEach
-                                _pendingApprovals.value = _pendingApprovals.value.filter { it.id != approvalId }
-                            } else if (event.kind == "done" || event.kind == "error" || event.kind == "interrupted") {
-                                refreshDiff()
-                                // 拉取最新状态（空闲 / 错误）
-                                repository.getThread(threadId).onSuccess { detail ->
-                                    _threadStatus.value = detail.status
-                                    val current = (_uiState.value as? DetailUiState.Success)?.detail
-                                    if (current != null) {
-                                        _uiState.value = DetailUiState.Success(
-                                            current.copy(
-                                                status = detail.status,
-                                                events = allEvents,
-                                                approvals = _pendingApprovals.value
-                                            )
+                        val allEvents = (currentEvents + displayNew).distinctBy { it.id }
+                            .sortedBy { it.id }
+                        _events.value = allEvents
+
+                        if (control.shouldReloadThread) {
+                            // 对齐服务端最终 status / queue / approvals（done/error/interrupted）
+                            repository.getThread(threadId).onSuccess { detail ->
+                                _threadStatus.value = detail.status
+                                _queue.value = detail.queue
+                                _pendingApprovals.value = detail.approvals
+                                val current = (_uiState.value as? DetailUiState.Success)?.detail
+                                if (current != null) {
+                                    _uiState.value = DetailUiState.Success(
+                                        current.copy(
+                                            status = detail.status,
+                                            events = allEvents,
+                                            approvals = detail.approvals,
+                                            queue = detail.queue
                                         )
-                                    }
+                                    )
                                 }
-                            } else if (event.kind == "tool_result") {
-                                refreshDiff()
                             }
                         }
-                        
+
                         val current = (_uiState.value as? DetailUiState.Success)?.detail
                         if (current != null) {
-                            val updated = current.copy(
-                                events = allEvents,
-                                approvals = _pendingApprovals.value,
-                                status = _threadStatus.value
+                            _uiState.value = DetailUiState.Success(
+                                current.copy(
+                                    events = allEvents,
+                                    approvals = _pendingApprovals.value,
+                                    status = _threadStatus.value,
+                                    queue = _queue.value
+                                )
                             )
-                            _uiState.value = DetailUiState.Success(updated)
                         }
                     }
             } catch (e: SessionGoneException) {
@@ -214,6 +241,35 @@ class SessionDetailViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return SessionDetailViewModel(repository, threadId) as T
+        }
+    }
+
+    companion object {
+        private val HIDDEN_EVENT_KINDS = setOf(
+            "queued",
+            "queue_updated",
+            "done",
+            "completed",
+            "turn_completed",
+            "approval"
+        )
+
+        fun filterDisplayEvents(events: List<ThreadEvent>): List<ThreadEvent> =
+            events.filter { it.kind !in HIDDEN_EVENT_KINDS }
+
+        @Suppress("UNCHECKED_CAST")
+        fun parseQueuePayload(raw: Any?): List<com.lingshu.api.QueuedMessage> {
+            val list = raw as? List<*> ?: return emptyList()
+            return list.mapNotNull { item ->
+                val map = item as? Map<*, *> ?: return@mapNotNull null
+                val id = map["id"] as? String ?: return@mapNotNull null
+                val text = map["text"] as? String ?: ""
+                val created = when (val c = map["created_at"]) {
+                    is Number -> c.toDouble()
+                    else -> 0.0
+                }
+                com.lingshu.api.QueuedMessage(id = id, text = text, createdAt = created)
+            }
         }
     }
 }

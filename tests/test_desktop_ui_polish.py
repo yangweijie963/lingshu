@@ -20,6 +20,8 @@ APP_CSS = ROOT / "src" / "lingshu" / "desktop_ui" / "app.css"
 
 OPENROUTER_FREE_MODELS = [
     "openrouter/free",
+    "scaledown/toolcall:free",
+    "scaledown/toolcall-fast:free",
     "z-ai/glm-5.3:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-super-vl:free",
@@ -156,8 +158,8 @@ def test_approval_order_finalizes_stream_before_system() -> None:
 
 def test_backslash_preservation_uses_text_content() -> None:
     js = APP_JS.read_text(encoding="utf-8")
-    # 审批对话框与系统气泡使用 textContent，避免反斜杠被 HTML 吃掉
-    assert "el.approvalReason.textContent = state.pendingApprovalReason" in js
+    # 内联审批卡片与系统气泡使用 textContent，避免反斜杠被 HTML 吃掉
+    assert "body.textContent = state.pendingApprovalReason" in js or "textContent = state.pendingApprovalReason" in js
     assert "bubble.textContent = text == null ? \"\" : String(text)" in js
     # 不应存在对审批 reason 的反斜杠剥离
     assert re.search(r"pendingApprovalReason.*replace\(/\\+/", js) is None
