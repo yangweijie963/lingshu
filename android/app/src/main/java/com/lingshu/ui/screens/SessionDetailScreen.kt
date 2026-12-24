@@ -1,0 +1,332 @@
+package com.lingshu.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
+import com.lingshu.repository.LingshuRepository
+import com.lingshu.ui.components.*
+import com.lingshu.ui.theme.lingshuColors
+import com.lingshu.ui.util.DiffStats
+import com.lingshu.ui.util.EventFormatter
+import com.lingshu.viewmodel.DetailUiState
+import com.lingshu.viewmodel.SessionDetailViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SessionDetailScreen(
+    threadId: String,
+    navController: NavController
+) {
+    val colors = lingshuColors()
+    val repository = remember { LingshuRepository() }
+    val viewModel: SessionDetailViewModel = viewModel(
+        factory = SessionDetailViewModel.Factory(repository, threadId)
+    )
+    val uiState by viewModel.uiState.collectAsState()
+    val events by viewModel.events.collectAsState()
+    val pendingApprovals by viewModel.pendingApprovals.collectAsState()
+    val sendError by viewModel.sendError.collectAsState()
+    val truncatedNotice by viewModel.truncatedNotice.collectAsState()
+    val diffFiles by viewModel.diffFiles.collectAsState()
+    val diffError by viewModel.diffError.collectAsState()
+    val threadStatus by viewModel.threadStatus.collectAsState()
+    val queue by viewModel.queue.collectAsState()
+
+    var messageText by remember { mutableStateOf("") }
+    var pendingClear by remember { mutableStateOf<String?>(null) }
+    var selectedTab by remember { mutableStateOf(0) }
+    var expandedDiffPath by remember { mutableStateOf<String?>(null) }
+    val busy = threadStatus == "running" || threadStatus == "waiting_approval"
+
+    val displayEvents = remember(events) {
+        events.filter { EventFormatter.shouldDisplay(it.kind) }
+    }
+    val diffStats = remember(diffFiles) {
+        DiffStats.forFiles(diffFiles.map { it.diff })
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.loadDetail()
+    }
+
+    LaunchedEffect(sendError, pendingClear) {
+        if (sendError != null && pendingClear != null) {
+            messageText = pendingClear ?: messageText
+            pendingClear = null
+        } else if (sendError == null && pendingClear != null && uiState is DetailUiState.Success) {
+            pendingClear = null
+        }
+    }
+
+    val title = when (val s = uiState) {
+        is DetailUiState.Success -> s.detail.title
+        is DetailUiState.Gone -> "会话已失效"
+        else -> "会话详情"
+    }
+
+    Scaffold(
+        containerColor = colors.pageBg,
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (uiState is DetailUiState.Success && threadStatus != "idle") {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(threadStatusColor(threadStatus))
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = { navController.navigateUp() }) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = colors.textPrimary
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.pageBg)
+            )
+        },
+        bottomBar = {
+            if (uiState !is DetailUiState.Gone) {
+                ComposerBar(
+                    value = messageText,
+                    onValueChange = {
+                        messageText = it
+                        if (sendError != null) viewModel.clearSendError()
+                    },
+                    placeholder = if (busy) "任务进行中，可继续输入…" else "输入任务…",
+                    onSend = {
+                        if (messageText.isNotBlank()) {
+                            val toSend = messageText
+                            pendingClear = toSend
+                            messageText = ""
+                            viewModel.sendMessage(toSend)
+                        }
+                    },
+                    enabledSend = messageText.isNotBlank(),
+                    showStop = busy,
+                    onStop = { viewModel.interrupt() },
+                    queue = queue,
+                    sendError = sendError,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surfaceElevated)
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+    ) { padding ->
+        when (val state = uiState) {
+            is DetailUiState.Loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = colors.accent)
+                }
+            }
+            is DetailUiState.Success -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                ) {
+                    TabRow(
+                        selectedTabIndex = selectedTab,
+                        containerColor = colors.pageBg,
+                        contentColor = colors.textPrimary,
+                        indicator = { tabPositions ->
+                            if (selectedTab < tabPositions.size) {
+                                TabRowDefaults.SecondaryIndicator(
+                                    modifier = Modifier
+                                        .tabIndicatorOffset(tabPositions[selectedTab])
+                                        .height(3.dp),
+                                    color = colors.accent
+                                )
+                            }
+                        },
+                        divider = {
+                            HorizontalDivider(color = colors.border, thickness = 0.5.dp)
+                        }
+                    ) {
+                        Tab(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            text = { Text("输出") }
+                        )
+                        Tab(
+                            selected = selectedTab == 1,
+                            onClick = {
+                                selectedTab = 1
+                                viewModel.refreshDiff()
+                            },
+                            text = { Text("改动") }
+                        )
+                    }
+                    when (selectedTab) {
+                        0 -> {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp),
+                                contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)
+                            ) {
+                                if (!truncatedNotice.isNullOrBlank()) {
+                                    item("truncated") {
+                                        Text(
+                                            text = "较早的对话记录未完整显示",
+                                            color = colors.textSecondary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                                items(displayEvents, key = { it.id }) { event ->
+                                    ChatEventItem(event = event)
+                                }
+                                pendingApprovals.firstOrNull()?.let { approval ->
+                                    item("approval-${approval.id}") {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        ApprovalCard(
+                                            approval = approval,
+                                            onApprove = { viewModel.resolveApproval(approval.id, true) },
+                                            onReject = { viewModel.resolveApproval(approval.id, false) }
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                    }
+                                }
+                            }
+                        }
+                        1 -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                if (!diffError.isNullOrBlank()) {
+                                    item("diff-error") {
+                                        Text(
+                                            text = diffError ?: "",
+                                            color = colors.danger,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.padding(16.dp)
+                                        )
+                                    }
+                                }
+                                if (diffFiles.isNotEmpty()) {
+                                    item("diff-summary") {
+                                        DiffSummaryHeader(
+                                            fileCount = diffFiles.size,
+                                            stats = diffStats
+                                        )
+                                    }
+                                }
+                                if (diffFiles.isEmpty() && diffError.isNullOrBlank()) {
+                                    item("diff-empty") {
+                                        Text(
+                                            text = "暂无改动",
+                                            color = colors.textSecondary,
+                                            modifier = Modifier.padding(16.dp)
+                                        )
+                                    }
+                                }
+                                items(diffFiles, key = { it.path }) { file ->
+                                    DiffFileRow(
+                                        file = file,
+                                        expanded = expandedDiffPath == file.path,
+                                        onToggle = {
+                                            expandedDiffPath =
+                                                if (expandedDiffPath == file.path) null else file.path
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            is DetailUiState.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            state.message,
+                            color = colors.danger,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        LingshuPrimaryButton(text = "重试", onClick = { viewModel.loadDetail() })
+                    }
+                }
+            }
+            is DetailUiState.Gone -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            state.message,
+                            color = colors.danger,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        LingshuOutlinedButton(
+                            text = "返回列表",
+                            onClick = { navController.navigateUp() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun threadStatusColor(status: String) = when (status) {
+    "running" -> lingshuColors().statusRunning
+    "waiting_approval" -> lingshuColors().statusWaiting
+    "error" -> lingshuColors().statusError
+    else -> lingshuColors().textSecondary
+}

@@ -1,5 +1,6 @@
 package com.lingshu.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -12,6 +13,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.lingshu.ui.theme.lingshuColors
 
@@ -54,11 +56,13 @@ fun LingshuPrimaryButton(
 
 @Composable
 fun LingshuOutlinedButton(
-    text: String,
     onClick: () -> Unit,
+    text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    leading: (@Composable () -> Unit)? = null
+    leading: (@Composable () -> Unit)? = null,
+    contentColor: Color? = null,
+    borderColor: Color? = null
 ) {
     val colors = lingshuColors()
     OutlinedButton(
@@ -66,8 +70,9 @@ fun LingshuOutlinedButton(
         enabled = enabled,
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, borderColor ?: colors.borderStrong),
         colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = colors.textPrimary
+            contentColor = contentColor ?: colors.textPrimary
         )
     ) {
         if (leading != null) {

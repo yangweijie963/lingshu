@@ -65,19 +65,3 @@ fun ConnectionStatusStrip(
         )
     }
 }
-
-fun threadStatusLabel(status: String): String = when (status) {
-    "idle" -> "空闲"
-    "running" -> "运行中"
-    "waiting_approval" -> "待批准"
-    "error" -> "错误"
-    else -> status
-}
-
-@Composable
-fun threadStatusColor(status: String) = when (status) {
-    "running" -> lingshuColors().statusRunning
-    "waiting_approval" -> lingshuColors().statusWaiting
-    "error" -> lingshuColors().statusError
-    else -> lingshuColors().textSecondary
-}
