@@ -2238,6 +2238,13 @@
     }
   }
 
+  function clearComposerInput() {
+    if (el.chatInput) el.chatInput.value = "";
+    clearPendingAttachments();
+    autosizeInput();
+    updateSendButton();
+  }
+
   function clearChatView() {
     state.threadId = null;
     state.lastEventId = 0;
@@ -2256,7 +2263,9 @@
     updateEmptyState();
     renderThreads(state.threadsCache);
     pushNavHistory(null);
-    clearPendingAttachments();
+    // 必须清空输入框：否则会把上一会话草稿带进「新聊天」（清单第 19 项）。
+    // 上一会话草稿已在调用方 persistCurrentDraft() 中按 threadId 保存，不会丢。
+    clearComposerInput();
   }
 
   function loadDrafts() {
@@ -2368,7 +2377,7 @@
     }).catch(() => {});
   }
 
-  async function selectThread(id) {
+  async function selectThread(id, { restoreComposer = true } = {}) {
     if (state.threadId && state.threadId !== id) {
       persistCurrentDraft();
     }
@@ -2388,7 +2397,10 @@
     if (el.truncateBanner) el.truncateBanner.hidden = true;
     await refreshThreads();
     const detail = await api(`/v1/threads/${id}`);
-    restoreDraft(id, detail.draft || null);
+    // ensureThread 创建会话后立刻发消息时，不能 restoreDraft(空) 清掉用户刚选的附件。
+    if (restoreComposer) {
+      restoreDraft(id, detail.draft || null);
+    }
     el.threadTitle.textContent = detail.title || "会话";
     setThreadStatus(detail.status);
     state.queueItems = Array.isArray(detail.queue) ? detail.queue : [];
@@ -2731,24 +2743,29 @@
     updateSendButton();
   }
 
-  async function ensureThread() {
+  async function ensureThread({ restoreComposer = true } = {}) {
     if (state.threadId) return state.threadId;
     const thread = await api("/v1/threads", {
       method: "POST",
       body: JSON.stringify({ title: "新会话" }),
     });
     await refreshThreads();
-    await selectThread(thread.id);
+    // 从「新聊天」首次发送时：selectThread 默认 restoreDraft(空) 会清掉待发附件。
+    await selectThread(thread.id, { restoreComposer });
     return thread.id;
   }
 
   async function sendMessage(text) {
-    const tid = await ensureThread();
-    const attachments = state.pendingAttachments.map((a) => ({ id: a.id }));
-    const workspace_paths = state.pendingWorkspacePaths.slice();
-    const snapshotAttachments = state.pendingAttachments.slice();
+    // 必须在 ensureThread/selectThread 之前快照：否则新会话 restoreDraft(空)
+    // 会把 pendingAttachments 清掉，导致附件标签显示了但 POST 没有 attachments。
+    const attachments = (state.pendingAttachments || [])
+      .map((a) => ({ id: a && a.id }))
+      .filter((a) => a.id);
+    const workspace_paths = (state.pendingWorkspacePaths || []).slice();
+    const snapshotAttachments = (state.pendingAttachments || []).slice();
     const snapshotWorkspace = workspace_paths.slice();
     const snapshotText = text;
+    const tid = await ensureThread({ restoreComposer: false });
     el.chatInput.value = "";
     clearPendingAttachments();
     clearDraft(tid);
