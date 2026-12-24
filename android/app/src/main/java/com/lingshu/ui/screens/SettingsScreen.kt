@@ -5,7 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +21,7 @@ import com.lingshu.notify.LingshuSyncService
 import com.lingshu.notify.OemKeepAliveHelper
 import com.lingshu.repository.LingshuRepository
 import com.lingshu.ui.components.LingshuOutlinedButton
+import com.lingshu.ui.components.lingshuTextFieldColors
 import com.lingshu.ui.theme.AppearanceMode
 import com.lingshu.ui.theme.lingshuColors
 import com.lingshu.viewmodel.ModelSwitchState
@@ -72,7 +73,7 @@ fun SettingsScreen(
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            Icons.Default.ArrowBack,
                             contentDescription = "返回",
                             tint = colors.textPrimary
                         )
@@ -86,19 +87,18 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
         ) {
             SettingsSectionTitle("连接")
             val hostPort = "${prefsManager.host}:${prefsManager.port}"
-            SettingsRow(label = "地址", value = hostPort)
+            SettingsRow(label = "电脑地址", value = hostPort)
+            SettingsRow(label = "端口", value = prefsManager.port.toString())
             status?.let { st ->
-                SettingsRow(label = "模型", value = st.model)
+                SettingsRow(label = "连接状态", value = "已连接")
+                SettingsRow(label = "当前模型", value = st.model)
                 SettingsRow(label = "工作目录", value = st.workdir)
-                SettingsRow(
-                    label = "会话数",
-                    value = st.threadCount.toString()
-                )
-            } ?: SettingsRow(label = "状态", value = "加载中…")
+            } ?: SettingsRow(label = "连接状态", value = "加载中…")
 
             HairlineDivider()
 
@@ -141,7 +141,11 @@ fun SettingsScreen(
                     ) {
                         RadioButton(
                             selected = appearance == mode,
-                            onClick = null
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = colors.accent,
+                                unselectedColor = colors.textSecondary
+                            )
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(label, color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
@@ -172,7 +176,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                 }
                 LingshuOutlinedButton(
-                    text = "厂商耗电管理设置",
+                    text = "后台通知保活设置",
                     onClick = { OemKeepAliveHelper.openSettings(context); Unit },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -202,6 +206,9 @@ fun SettingsScreen(
                     viewModel.clearModelSwitchState()
                 }
             },
+            containerColor = colors.pageBg,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
             title = { Text("切换模型") },
             text = {
                 Column {
@@ -218,6 +225,7 @@ fun SettingsScreen(
                         placeholder = { Text("例如 gpt-4o") },
                         singleLine = true,
                         enabled = !switching,
+                        colors = lingshuTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (switchError != null) {
@@ -232,7 +240,11 @@ fun SettingsScreen(
                     enabled = !switching && modelInput.isNotBlank()
                 ) {
                     if (switching) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accent
+                        )
                     } else {
                         Text("确认")
                     }
@@ -255,6 +267,9 @@ fun SettingsScreen(
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
+            containerColor = colors.pageBg,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
             title = { Text("退出配对？") },
             text = { Text("将清除本机配对信息，需重新扫码或填写邀请码。") },
             confirmButton = {
@@ -310,7 +325,7 @@ private fun SettingsRow(label: String, value: String) {
 
 @Composable
 private fun HairlineDivider() {
-    HorizontalDivider(
+    Divider(
         modifier = Modifier.padding(horizontal = 16.dp),
         thickness = 0.5.dp,
         color = lingshuColors().border

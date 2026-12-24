@@ -30,6 +30,7 @@ import com.lingshu.pairing.PairUri
 import com.lingshu.repository.LingshuRepository
 import com.lingshu.ui.components.LingshuOutlinedButton
 import com.lingshu.ui.components.LingshuPrimaryButton
+import com.lingshu.ui.components.lingshuTextFieldColors
 import com.lingshu.ui.theme.lingshuColors
 import com.lingshu.viewmodel.PairingUiState
 import com.lingshu.viewmodel.PairingViewModel
@@ -75,7 +76,13 @@ fun PairScreen(
         val intentResult = IntentIntegrator.parseActivityResult(result.resultCode, result.data)
         val contents = intentResult?.contents
         if (!contents.isNullOrBlank()) {
-            applyPairUri(contents)
+            try {
+                val info = PairUri.parse(contents)
+                applyPairUri(contents)
+                viewModel.pair(info.host, info.port.toString(), info.invite, deviceName)
+            } catch (_: Exception) {
+                applyPairUri(contents)
+            }
         }
     }
 
@@ -125,6 +132,7 @@ fun PairScreen(
                 .padding(padding)
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 28.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -132,7 +140,7 @@ fun PairScreen(
             Image(
                 painter = painterResource(R.drawable.lingshu_brand),
                 contentDescription = null,
-                modifier = Modifier.size(192.dp)
+                modifier = Modifier.size(88.dp)
             )
             Spacer(modifier = Modifier.height(24.dp))
             Text(
@@ -180,6 +188,7 @@ fun PairScreen(
                         onValueChange = { host = it },
                         label = { Text("电脑 IP") },
                         enabled = !loading,
+                        colors = lingshuTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -187,6 +196,7 @@ fun PairScreen(
                         onValueChange = { port = it },
                         label = { Text("端口") },
                         enabled = !loading,
+                        colors = lingshuTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -194,6 +204,7 @@ fun PairScreen(
                         onValueChange = { inviteCode = it.uppercase() },
                         label = { Text("邀请码（6 位）") },
                         enabled = !loading,
+                        colors = lingshuTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -201,6 +212,7 @@ fun PairScreen(
                         onValueChange = { deviceName = it },
                         label = { Text("设备名称") },
                         enabled = !loading,
+                        colors = lingshuTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     LingshuPrimaryButton(
@@ -210,6 +222,13 @@ fun PairScreen(
                         },
                         enabled = !loading,
                         loading = loading,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "用 USB 连接电脑时，打开 USB 调试后，电脑地址可填 127.0.0.1。",
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        color = colors.textSecondary,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -230,13 +249,7 @@ fun PairScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
-            Text(
-                text = "USB 连接时可填 127.0.0.1",
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
-                color = colors.textSecondary
-            )
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }

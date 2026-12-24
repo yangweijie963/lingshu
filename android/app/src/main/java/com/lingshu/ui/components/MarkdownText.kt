@@ -113,7 +113,9 @@ private fun inlineAnnotated(
 ): AnnotatedString = buildAnnotatedString {
     MarkdownParser.parseInline(text).forEach { span ->
         when (span) {
-            is MarkdownParser.Span.Text -> append(span.value)
+            is MarkdownParser.Span.Text -> withStyle(SpanStyle(color = defaultColor)) {
+                append(span.value)
+            }
             is MarkdownParser.Span.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
                 append(span.value)
             }
@@ -132,5 +134,5 @@ private fun inlineAnnotated(
             }
         }
     }
-    if (isEmpty()) append(text)
+    if (length == 0) append(text)
 }

@@ -76,8 +76,7 @@ class SessionDetailViewModel(
                 _uiState.value = DetailUiState.Success(detail)
                 _sessionGone.value = false
                 if (detail.truncated) {
-                    _truncatedNotice.value =
-                        "较早的事件已截断（截断点 id=${detail.truncatedBeforeId}），界面只显示较新记录。"
+                    _truncatedNotice.value = "较早的对话记录未完整显示。"
                 }
                 
                 if (!isObservingEvents) {
@@ -166,8 +165,7 @@ class SessionDetailViewModel(
                     }
                     .collect { packet ->
                         if (packet.truncated) {
-                            _truncatedNotice.value =
-                                "较早的事件已截断（截断点 id=${packet.truncatedBeforeId}），界面只显示较新记录。"
+                            _truncatedNotice.value = "较早的对话记录未完整显示。"
                         }
                         val newEvents = packet.events
                         // 内部排队事件不进消息流，但要同步底部「已排队」栏

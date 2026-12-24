@@ -50,7 +50,7 @@ class OemKeepAliveHelperTest {
     @Test
     fun guideLine_matchesProductCopy() {
         assertEquals(
-            "耗电管理 → 允许完全后台行为",
+            "耗电管理 → 完全允许后台行为",
             OemKeepAliveHelper.guideLine(OemFamily.OPPO_FAMILY)
         )
         assertEquals(

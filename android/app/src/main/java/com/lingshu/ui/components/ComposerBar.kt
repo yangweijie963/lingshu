@@ -1,14 +1,18 @@
 package com.lingshu.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
@@ -50,27 +54,35 @@ fun ComposerBar(
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (queue.isNotEmpty()) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-                    .padding(bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "已排队 ${queue.size} 条",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textSecondary
-                )
-                val preview = queue.firstOrNull()?.text?.trim().orEmpty()
-                if (preview.isNotEmpty()) {
-                    Text(
-                        text = " · $preview",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
+                queue.forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "排队",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textSecondary
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = item.text.trim().ifBlank { "待发送消息" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -79,7 +91,7 @@ fun ComposerBar(
                 text = sendError,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.danger,
-                modifier = Modifier.padding(horizontal = 4.dp, bottom = 6.dp)
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)
             )
         }
         Surface(

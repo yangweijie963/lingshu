@@ -6,7 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
@@ -110,7 +110,7 @@ fun SessionDetailScreen(
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            Icons.Default.ArrowBack,
                             contentDescription = "返回",
                             tint = colors.textPrimary
                         )
@@ -121,6 +121,19 @@ fun SessionDetailScreen(
         },
         bottomBar = {
             if (uiState !is DetailUiState.Gone) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surfaceElevated)
+                ) {
+                    pendingApprovals.firstOrNull()?.let { approval ->
+                        ApprovalCard(
+                            approval = approval,
+                            onApprove = { viewModel.resolveApproval(approval.id, true) },
+                            onReject = { viewModel.resolveApproval(approval.id, false) },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 ComposerBar(
                     value = messageText,
                     onValueChange = {
@@ -148,6 +161,7 @@ fun SessionDetailScreen(
                         .navigationBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
+                }
             }
         }
     ) { padding ->
@@ -171,10 +185,10 @@ fun SessionDetailScreen(
                     TabRow(
                         selectedTabIndex = selectedTab,
                         containerColor = colors.pageBg,
-                        contentColor = colors.textPrimary,
+                        contentColor = colors.accent,
                         indicator = { tabPositions ->
                             if (selectedTab < tabPositions.size) {
-                                TabRowDefaults.SecondaryIndicator(
+                                TabRowDefaults.Indicator(
                                     modifier = Modifier
                                         .tabIndicatorOffset(tabPositions[selectedTab])
                                         .height(3.dp),
@@ -183,12 +197,14 @@ fun SessionDetailScreen(
                             }
                         },
                         divider = {
-                            HorizontalDivider(color = colors.border, thickness = 0.5.dp)
+                            Divider(color = colors.border, thickness = 0.5.dp)
                         }
                     ) {
                         Tab(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
+                            selectedContentColor = colors.textPrimary,
+                            unselectedContentColor = colors.textSecondary,
                             text = { Text("输出") }
                         )
                         Tab(
@@ -197,6 +213,8 @@ fun SessionDetailScreen(
                                 selectedTab = 1
                                 viewModel.refreshDiff()
                             },
+                            selectedContentColor = colors.textPrimary,
+                            unselectedContentColor = colors.textSecondary,
                             text = { Text("改动") }
                         )
                     }
@@ -220,17 +238,6 @@ fun SessionDetailScreen(
                                 }
                                 items(displayEvents, key = { it.id }) { event ->
                                     ChatEventItem(event = event)
-                                }
-                                pendingApprovals.firstOrNull()?.let { approval ->
-                                    item("approval-${approval.id}") {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        ApprovalCard(
-                                            approval = approval,
-                                            onApprove = { viewModel.resolveApproval(approval.id, true) },
-                                            onReject = { viewModel.resolveApproval(approval.id, false) }
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                    }
                                 }
                             }
                         }

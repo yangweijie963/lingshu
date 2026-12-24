@@ -1,5 +1,6 @@
 package com.lingshu.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,23 +38,21 @@ fun ApprovalCard(
             color = colors.textPrimary
         )
         if (approval.reason.isNotBlank()) {
-            if (reasonMonospace) {
-                Text(
-                    text = approval.reason,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = colors.textPrimary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .border(1.dp, colors.border, MaterialTheme.shapes.small)
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                )
-            } else {
-                MarkdownText(
-                    text = approval.reason,
-                    modifier = Modifier.padding(top = 10.dp)
-                )
-            }
+            Text(
+                text = approval.reason,
+                style = if (reasonMonospace) {
+                    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                } else {
+                    MaterialTheme.typography.bodySmall
+                },
+                color = colors.textPrimary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .border(1.dp, colors.border, MaterialTheme.shapes.small)
+                    .background(colors.surfaceMuted, MaterialTheme.shapes.small)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            )
         }
         Row(
             modifier = Modifier
@@ -65,7 +64,8 @@ fun ApprovalCard(
                 onClick = onReject,
                 text = "拒绝",
                 contentColor = colors.danger,
-                borderColor = colors.danger.copy(alpha = 0.45f)
+                borderColor = colors.danger.copy(alpha = 0.45f),
+                containerColor = colors.dangerSoft
             )
             LingshuPrimaryButton(
                 onClick = onApprove,

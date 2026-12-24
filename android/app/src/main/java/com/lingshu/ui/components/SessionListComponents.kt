@@ -41,22 +41,15 @@ fun ConnectionStatusStrip(
                 )
         )
         Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = statusLine,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textPrimary
-            )
-            if (!modelName.isNullOrBlank()) {
-                Text(
-                    text = modelName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+        val line = if (modelName.isNullOrBlank()) statusLine else "$statusLine  ·  $modelName"
+        Text(
+            text = line,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
         Icon(
             imageVector = Icons.Default.Settings,
             contentDescription = null,

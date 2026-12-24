@@ -10,7 +10,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,7 +64,8 @@ fun LingshuOutlinedButton(
     enabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
     contentColor: Color? = null,
-    borderColor: Color? = null
+    borderColor: Color? = null,
+    containerColor: Color? = null
 ) {
     val colors = lingshuColors()
     OutlinedButton(
@@ -72,6 +75,7 @@ fun LingshuOutlinedButton(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, borderColor ?: colors.borderStrong),
         colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = containerColor ?: Color.Transparent,
             contentColor = contentColor ?: colors.textPrimary
         )
     ) {
@@ -81,4 +85,22 @@ fun LingshuOutlinedButton(
         }
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
+}
+
+@Composable
+fun lingshuTextFieldColors(): TextFieldColors {
+    val colors = lingshuColors()
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.borderStrong,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.textSecondary,
+        cursorColor = colors.accent,
+        focusedPlaceholderColor = colors.textSecondary,
+        unfocusedPlaceholderColor = colors.textSecondary,
+        focusedContainerColor = colors.pageBg,
+        unfocusedContainerColor = colors.pageBg
+    )
 }

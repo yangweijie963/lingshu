@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,11 +34,11 @@ fun DiffSummaryHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = DiffStats.summarizeLabel(fileCount, stats),
+            text = "$fileCount 个文件改动",
             style = MaterialTheme.typography.titleSmall,
             color = colors.textPrimary,
             modifier = Modifier.weight(1f)
@@ -65,7 +65,7 @@ fun DiffFileRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -85,7 +85,7 @@ fun DiffFileRow(
         if (expanded) {
             DiffBody(diff = file.diff)
         }
-        HorizontalDivider(color = colors.border, thickness = 0.5.dp)
+        Divider(color = colors.border, thickness = 0.5.dp)
     }
 }
 
@@ -125,22 +125,10 @@ private fun DiffBody(diff: String) {
         return
     }
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        var lineNo = 0
-        diff.lineSequence().forEach { line ->
-            if (line.startsWith("---") || line.startsWith("+++")) return@forEach
-            val displayLine = when {
-                line.startsWith("@@") -> line
-                line.startsWith('+') -> line
-                line.startsWith('-') -> line
-                line.startsWith(' ') -> line
-                else -> line
-            }
-            if (!line.startsWith("@@")) {
-                lineNo++
-            }
-            val (bg, fg) = when {
-                line.startsWith('+') -> colors.diffAddBg to colors.diffAddFg
-                line.startsWith('-') -> colors.diffDelBg to colors.diffDelFg
+        DiffStats.parseDisplayLines(diff).forEach { row ->
+            val (bg, fg) = when (row.kind) {
+                DiffStats.DiffLineKind.ADD -> colors.diffAddBg to colors.diffAddFg
+                DiffStats.DiffLineKind.DEL -> colors.diffDelBg to colors.diffDelFg
                 else -> colors.pageBg to colors.textPrimary
             }
             Row(
@@ -149,25 +137,23 @@ private fun DiffBody(diff: String) {
                     .background(bg)
                     .padding(vertical = 1.dp)
             ) {
-                if (!line.startsWith("@@")) {
-                    Text(
-                        text = lineNo.toString().padStart(4),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp
-                        ),
-                        color = colors.textSecondary,
-                        modifier = Modifier.padding(end = 8.dp, start = 4.dp)
-                    )
-                }
                 Text(
-                    text = displayLine,
+                    text = row.lineNo?.toString()?.padStart(4) ?: "    ",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp
+                    ),
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(end = 8.dp, start = 4.dp)
+                )
+                Text(
+                    text = row.text,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         lineHeight = 16.sp
                     ),
-                    color = fg,
+                    color = if (row.kind == DiffStats.DiffLineKind.HUNK) colors.textSecondary else fg,
                     modifier = Modifier.weight(1f)
                 )
             }

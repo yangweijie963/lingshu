@@ -69,7 +69,11 @@ fun SessionsScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text("灵枢", color = colors.textPrimary)
+                    Text(
+                        "灵枢",
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.headlineMedium
+                    )
                 },
                 actions = {
                     IconButton(onClick = onOpenSettings) {
@@ -85,8 +89,9 @@ fun SessionsScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { viewModel.createSession() },
-                containerColor = colors.accent,
-                contentColor = colors.surfaceElevated
+                containerColor = colors.primaryButtonBg,
+                contentColor = colors.primaryButtonFg,
+                modifier = Modifier.navigationBarsPadding()
             ) {
                 Icon(Icons.Default.Add, contentDescription = "新建会话")
             }
@@ -142,7 +147,7 @@ fun SessionsScreen(
                 }
                 is SessionsUiState.Success -> {
                     val groups = remember(state.threads) {
-                        SessionTime.groupItems(state.threads) { it.createdAt }
+                        SessionTime.groupItems(state.threads, createdAt = { it.createdAt })
                     }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),

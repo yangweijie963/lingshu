@@ -3,9 +3,11 @@ package com.lingshu.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,15 +41,15 @@ fun ChatEventItem(
         EventFormatter.isUser(kind) -> {
             val body = EventFormatter.messageText(event.payload)
             if (body.isBlank()) return
-            Box(
+            BoxWithConstraints(
                 modifier = modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                contentAlignment = Alignment.CenterEnd
+                    .padding(vertical = 4.dp)
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth(USER_BUBBLE_MAX_FRACTION)
+                        .align(Alignment.CenterEnd)
+                        .widthIn(max = maxWidth * USER_BUBBLE_MAX_FRACTION)
                         .clip(RoundedCornerShape(16.dp))
                         .background(colors.userBubble)
                         .padding(horizontal = 14.dp, vertical = 10.dp)

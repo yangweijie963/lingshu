@@ -12,7 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lingshu.api.ThreadSummary
 import com.lingshu.ui.theme.lingshuColors
 import com.lingshu.ui.util.SessionDateGroup
@@ -71,10 +70,7 @@ fun SessionListItem(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = thread.title.ifBlank { "未命名会话" },
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 15.5.sp,
-                        lineHeight = 20.sp
-                    ),
+                    style = MaterialTheme.typography.titleSmall,
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -88,7 +84,7 @@ fun SessionListItem(
             )
             SessionStatusTrailing(status = thread.status, unread = unread)
         }
-        HorizontalDivider(
+        Divider(
             modifier = Modifier.padding(start = 16.dp),
             color = colors.border,
             thickness = 0.5.dp

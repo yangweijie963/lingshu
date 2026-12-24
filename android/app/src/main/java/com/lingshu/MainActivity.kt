@@ -154,11 +154,15 @@ private fun LingshuApp(
     }
 
     if (confirmSwitch != null) {
+        val colors = lingshuColors()
         AlertDialog(
             onDismissRequest = {
                 confirmSwitch = null
                 onPairUriConsumed()
             },
+            containerColor = colors.pageBg,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
             title = { Text("切换到新的电脑？") },
             text = { Text("将用新的连接信息配对；成功前仍保留当前配对。") },
             confirmButton = {

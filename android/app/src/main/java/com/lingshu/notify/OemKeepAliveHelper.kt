@@ -82,7 +82,7 @@ object OemKeepAliveHelper {
 
     /** 入口 / 提示条内 1 行简明指引。 */
     fun guideLine(family: OemFamily): String = when (family) {
-        OemFamily.OPPO_FAMILY -> "耗电管理 → 允许完全后台行为"
+        OemFamily.OPPO_FAMILY -> "耗电管理 → 完全允许后台行为"
         OemFamily.XIAOMI_FAMILY -> "省电策略 → 无限制"
         OemFamily.HUAWEI_FAMILY, OemFamily.VIVO_FAMILY ->
             "应用启动管理 / 后台高耗电 → 允许"
