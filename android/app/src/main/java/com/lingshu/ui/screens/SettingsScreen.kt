@@ -18,9 +18,8 @@ import androidx.navigation.NavController
 import com.lingshu.data.PreferencesManager
 import com.lingshu.notify.BatteryOptimizationHelper
 import com.lingshu.notify.LingshuSyncService
-import com.lingshu.notify.OemKeepAliveHelper
 import com.lingshu.repository.LingshuRepository
-import com.lingshu.ui.components.LingshuOutlinedButton
+import com.lingshu.ui.components.OemKeepAliveSettingsSection
 import com.lingshu.ui.components.lingshuTextFieldColors
 import com.lingshu.ui.theme.AppearanceMode
 import com.lingshu.ui.theme.lingshuColors
@@ -48,7 +47,6 @@ fun SettingsScreen(
     var showModelDialog by remember { mutableStateOf(false) }
     var modelInput by remember { mutableStateOf("") }
     var showLogoutDialog by remember { mutableStateOf(false) }
-    val oemGuide = remember { OemKeepAliveHelper.guideLineForDevice() }
     val ignoringBattery = remember {
         mutableStateOf(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
     }
@@ -156,31 +154,14 @@ fun SettingsScreen(
             HairlineDivider()
 
             SettingsSectionTitle("后台通知保活")
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(
-                    text = oemGuide,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                if (!ignoringBattery.value) {
-                    LingshuOutlinedButton(
-                        text = "允许后台运行（电池）",
-                        onClick = {
-                            BatteryOptimizationHelper.openRequest(context)
-                            ignoringBattery.value =
-                                BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+            OemKeepAliveSettingsSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                batteryOptimizationIgnored = ignoringBattery.value,
+                onAfterBatteryOptimizationClick = {
+                    ignoringBattery.value =
+                        BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
                 }
-                LingshuOutlinedButton(
-                    text = "后台通知保活设置",
-                    onClick = { OemKeepAliveHelper.openSettings(context); Unit },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            )
 
             HairlineDivider()
 

@@ -38,21 +38,22 @@ fun ApprovalCard(
             color = colors.textPrimary
         )
         if (approval.reason.isNotBlank()) {
-            Text(
-                text = approval.reason,
-                style = if (reasonMonospace) {
-                    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                } else {
-                    MaterialTheme.typography.bodySmall
-                },
-                color = colors.textPrimary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp)
-                    .border(1.dp, colors.border, MaterialTheme.shapes.small)
-                    .background(colors.surfaceMuted, MaterialTheme.shapes.small)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            )
+            val reasonModifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+                .border(1.dp, colors.border, MaterialTheme.shapes.small)
+                .background(colors.surfaceMuted, MaterialTheme.shapes.small)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+            if (reasonMonospace) {
+                Text(
+                    text = approval.reason,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = colors.textPrimary,
+                    modifier = reasonModifier
+                )
+            } else {
+                MarkdownText(text = approval.reason, modifier = reasonModifier)
+            }
         }
         Row(
             modifier = Modifier

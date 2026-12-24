@@ -68,16 +68,23 @@ fun OemKeepAliveTipBar(
 
 @Composable
 fun OemKeepAliveSettingsSection(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    batteryOptimizationIgnored: Boolean? = null,
+    onAfterBatteryOptimizationClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val colors = lingshuColors()
     val guide = OemKeepAliveHelper.guideLineForDevice()
+    val batteryIgnored = batteryOptimizationIgnored
+        ?: BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        if (!BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)) {
+        if (!batteryIgnored) {
             LingshuOutlinedButton(
-                onClick = { BatteryOptimizationHelper.openRequest(context) },
+                onClick = {
+                    BatteryOptimizationHelper.openRequest(context)
+                    onAfterBatteryOptimizationClick?.invoke()
+                },
                 text = "允许后台运行（电池优化）",
                 modifier = Modifier.fillMaxWidth()
             )
