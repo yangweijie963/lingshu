@@ -147,7 +147,7 @@ class _CaptureLLM:
     def __init__(self) -> None:
         self.calls: list[list[dict[str, Any]]] = []
 
-    def chat(self, messages, tools=None, on_text=None):
+    def chat(self, messages, tools=None, on_text=None, on_status=None):
         import copy
 
         self.calls.append(copy.deepcopy(messages))

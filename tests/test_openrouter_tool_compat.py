@@ -59,6 +59,7 @@ def test_openrouter_tool_payload_adds_fallbacks_and_headers(tmp_path: Path) -> N
     assert payload["provider"] == {"require_parameters": True}
     assert "scaledown/toolcall:free" in payload["models"]
     assert "openrouter/free" not in payload["models"]
+    assert len(payload["models"]) <= 3
 
     forced = client._build_payload(
         [{"role": "user", "content": "写文件"}],
@@ -68,6 +69,7 @@ def test_openrouter_tool_payload_adds_fallbacks_and_headers(tmp_path: Path) -> N
     )
     assert forced["model"] == "scaledown/toolcall:free"
     assert "scaledown/toolcall-fast:free" in (forced.get("models") or [])
+    assert len(forced.get("models") or []) <= 3
 
 
 def test_non_openrouter_does_not_add_provider_models(tmp_path: Path) -> None:
@@ -233,7 +235,7 @@ def test_agent_keeps_empty_string_content_for_tool_rounds(tmp_path: Path) -> Non
         def __init__(self) -> None:
             self.seen: list[list[dict]] = []
 
-        def chat(self, messages, tools=None, on_text=None):
+        def chat(self, messages, tools=None, on_text=None, on_status=None):
             self.seen.append([dict(m) for m in messages])
             if messages[-1].get("role") == "user":
                 return ChatResult(

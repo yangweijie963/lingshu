@@ -106,8 +106,14 @@ class Agent:
                     on_text(piece)
                 self._emit("delta", {"text": piece})
 
+            def _status(message: str) -> None:
+                # 复用 notice：桌面端与安卓 ChatEventNormalizer 均已兼容
+                self._emit("notice", {"text": message})
+
             try:
-                result: ChatResult = self.llm.chat(self.messages, tools, on_text=_stream)
+                result: ChatResult = self.llm.chat(
+                    self.messages, tools, on_text=_stream, on_status=_status
+                )
             except LLMError as exc:
                 # 多模态图片被拒：把最后一条 user content 压成纯文本后重试一次
                 if (

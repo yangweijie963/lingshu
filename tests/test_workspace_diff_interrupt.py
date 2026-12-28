@@ -195,7 +195,7 @@ def test_interrupt_running_task_returns_idle(hub_server) -> None:
         def __init__(self) -> None:
             self.n = 0
 
-        def chat(self, messages, tools=None, on_text=None):
+        def chat(self, messages, tools=None, on_text=None, on_status=None):
             self.n += 1
             time.sleep(0.35)
             if self.n < 6:
@@ -285,7 +285,7 @@ def test_agent_raises_on_cancel() -> None:
     settings = Settings(workdir=Path("."), max_iterations=3)
 
     class OnceClient:
-        def chat(self, messages, tools=None, on_text=None):
+        def chat(self, messages, tools=None, on_text=None, on_status=None):
             return ChatResult(content="hi", tool_calls=[])
 
     cancelled = {"v": True}

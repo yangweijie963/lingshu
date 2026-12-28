@@ -60,7 +60,7 @@ class _SlowStreamLLM:
         self.started = threading.Event()
         self.cancelled = False
 
-    def chat(self, messages, tools=None, on_text=None):
+    def chat(self, messages, tools=None, on_text=None, on_status=None):
         self.started.set()
         for ch in self.text:
             if on_text:

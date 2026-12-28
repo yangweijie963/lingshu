@@ -294,6 +294,7 @@ class _CaptureLLM:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         on_text=None,
+        on_status=None,
     ) -> ChatResult:
         import copy
 

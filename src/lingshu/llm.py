@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
@@ -27,6 +32,15 @@ _OPENROUTER_TOOL_FALLBACKS = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "google/gemma-4-31b-it:free",
 )
+
+# OpenRouter：`models` 数组最多 3 项，超出直接 HTTP 400。
+OPENROUTER_MODELS_MAX = 3
+
+# 非可原地重试的客户端错误（即使文案含 temporarily 也不原地重试）。
+_NON_RETRYABLE_CLIENT_STATUS = frozenset({400, 401, 403, 404, 422})
+
+_logger = logging.getLogger("lingshu.llm")
+_file_logging_ready = False
 
 
 class LLMError(Exception):
@@ -52,7 +66,95 @@ class LLMClient(Protocol):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         on_text: Callable[[str], None] | None = None,
+        on_status: Callable[[str], None] | None = None,
     ) -> ChatResult: ...
+
+
+def ensure_lingshu_file_logging() -> None:
+    """在 ``~/.lingshu/logs/lingshu.log`` 挂载脱敏滚动日志（幂等）。"""
+    global _file_logging_ready
+    if _file_logging_ready:
+        return
+    root = logging.getLogger("lingshu")
+    for h in root.handlers:
+        if getattr(h, "_lingshu_rotating", False):
+            _file_logging_ready = True
+            return
+    try:
+        log_dir = Path.home() / ".lingshu" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(
+            log_dir / "lingshu.log",
+            maxBytes=2 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s")
+        )
+        handler.addFilter(_RedactLogFilter())
+        handler._lingshu_rotating = True  # type: ignore[attr-defined]
+        root.addHandler(handler)
+        if root.level == logging.NOTSET:
+            root.setLevel(logging.INFO)
+        _file_logging_ready = True
+    except OSError:
+        # 日志失败不影响主流程
+        pass
+
+
+def redact_log_text(text: str) -> str:
+    """脱敏 API Key / Bearer / sk- token，避免写入磁盘。"""
+    if not text:
+        return text
+    out = text
+    out = re.sub(r"(?i)(authorization\s*[:=]\s*bearer\s+)\S+", r"\1***", out)
+    out = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._\-]+", r"\1***", out)
+    out = re.sub(r"(?i)\bsk-[A-Za-z0-9\-_]{4,}\b", "sk-***", out)
+    out = re.sub(
+        r'(?i)("?(?:api[_-]?key|token|authorization)"?\s*[:=]\s*")[^"]+(")',
+        r"\1***\2",
+        out,
+    )
+    return out
+
+
+class _RedactLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            record.msg = redact_log_text(str(record.msg))
+            if record.args:
+                if isinstance(record.args, dict):
+                    record.args = {
+                        k: redact_log_text(str(v)) if isinstance(v, str) else v
+                        for k, v in record.args.items()
+                    }
+                elif isinstance(record.args, tuple):
+                    record.args = tuple(
+                        redact_log_text(a) if isinstance(a, str) else a for a in record.args
+                    )
+        except Exception:
+            pass
+        return True
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def httpx_timeout_from_env() -> httpx.Timeout:
+    """可被环境变量覆盖的超时：连接默认 15s，读 45s。"""
+    connect = _env_float("LINGSHU_LLM_CONNECT_TIMEOUT", 15.0)
+    read = _env_float("LINGSHU_LLM_READ_TIMEOUT", 45.0)
+    write = _env_float("LINGSHU_LLM_WRITE_TIMEOUT", 30.0)
+    pool = _env_float("LINGSHU_LLM_POOL_TIMEOUT", 15.0)
+    return httpx.Timeout(connect=connect, read=read, write=write, pool=pool)
 
 
 def _looks_like_ssl_error(exc: BaseException) -> bool:
@@ -100,15 +202,50 @@ def _looks_like_tool_route_error(status: int, body: str) -> bool:
         "does not support tools",
         "tools are not supported",
         "tool_calls",
+        "models' array must have",
+        "models array must have",
     )
     return any(m in text for m in markers)
 
 
 def _looks_like_transient_error(status: int, body: str = "") -> bool:
+    """是否可对**同一策略**原地有限重试。
+
+    HTTP 400/401/403/404/422 等客户端错误即使文案含 ``temporarily`` 也不得原地重试。
+    """
+    if status in _NON_RETRYABLE_CLIENT_STATUS:
+        return False
     if status in {408, 429, 500, 502, 503, 504}:
         return True
+    if 400 <= status < 500:
+        return False
+    # status==0 多为传输层错误文案；仅在此用启发式
     text = (body or "").lower()
-    return any(m in text for m in ("rate limit", "temporar", "overloaded", "capacity", "try again"))
+    return any(
+        m in text
+        for m in (
+            "rate limit",
+            "temporar",
+            "overloaded",
+            "capacity",
+            "try again",
+        )
+    )
+
+
+def _looks_like_timeout_error(message: str | BaseException) -> bool:
+    text = str(message).lower()
+    return any(
+        m in text
+        for m in (
+            "timed out",
+            "timeout",
+            "read operation timed out",
+            "connect timeout",
+            "readtimeout",
+            "connecttimeout",
+        )
+    )
 
 
 def _decode_error_body(raw: bytes | str | None) -> str:
@@ -127,32 +264,75 @@ def _tool_fallbacks_for(model: str) -> list[str]:
     return out
 
 
+def _cap_openrouter_models(models: list[str], *, limit: int = OPENROUTER_MODELS_MAX) -> list[str]:
+    """严格截断 OpenRouter ``models`` 数组，最多 ``limit``（默认 3）项。"""
+    capped: list[str] = []
+    for mid in models:
+        if not mid or mid in capped:
+            continue
+        capped.append(mid)
+        if len(capped) >= limit:
+            break
+    return capped
+
+
+def _status_from_llm_error(message: str) -> int:
+    text = message or ""
+    if text.startswith("HTTP "):
+        parts = text.split(":", 1)[0].split()
+        if len(parts) >= 2 and parts[1].isdigit():
+            return int(parts[1])
+    return 0
+
+
+def _emit_status(on_status: Callable[[str], None] | None, message: str) -> None:
+    if not on_status or not message:
+        return
+    try:
+        on_status(message)
+    except Exception:
+        pass
+
+
 class OpenAICompatClient:
     """OpenAI 兼容接口客户端（官方 / Azure 反代 / Ollama / vLLM / OpenRouter 等）。"""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, timeout: httpx.Timeout | float | None = None) -> None:
         self.settings = settings
+        ensure_lingshu_file_logging()
+        if timeout is None:
+            timeout = httpx_timeout_from_env()
         # httpx 0.27+ 支持把 ssl.SSLContext 传给 verify=；优先 OS 信任库
-        self.client = httpx.Client(timeout=120.0, verify=httpx_verify_arg())
+        self.client = httpx.Client(timeout=timeout, verify=httpx_verify_arg())
 
     def chat(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         on_text: Callable[[str], None] | None = None,
+        on_status: Callable[[str], None] | None = None,
     ) -> ChatResult:
         headers = self._headers()
         safe_messages = _sanitize_messages(messages)
         strategies: list[dict[str, Any]] = [
-            {"force_tool_models": False, "stream": True},
+            {"force_tool_models": False, "stream": True, "label": "主模型"},
         ]
         if tools and _is_openrouter(self.settings.base_url):
             # openrouter/free（及其他 :free）常因工具端点不足失败 → 强制 toolcall 兜底。
-            strategies.append({"force_tool_models": True, "stream": True})
+            strategies.append(
+                {"force_tool_models": True, "stream": True, "label": "工具兼容备用模型"}
+            )
             # 少数免费端点对流式 tool_calls 支持差：再以非流式重试一次。
-            strategies.append({"force_tool_models": True, "stream": False})
+            strategies.append(
+                {
+                    "force_tool_models": True,
+                    "stream": False,
+                    "label": "非流式备用模型",
+                }
+            )
 
         last_error: LLMError | None = None
+        t0 = time.monotonic()
         for strategy_index, strategy in enumerate(strategies):
             payload = self._build_payload(
                 safe_messages,
@@ -160,31 +340,88 @@ class OpenAICompatClient:
                 force_tool_models=bool(strategy["force_tool_models"]),
                 stream=bool(strategy["stream"]),
             )
+            models_field = payload.get("models") or []
+            _logger.info(
+                "llm request strategy=%s model=%s models=%s stream=%s",
+                strategy.get("label"),
+                payload.get("model"),
+                models_field,
+                payload.get("stream"),
+            )
+            # 同一策略仅对真正的临时错误（429/5xx）有限重试；超时/404 等切下一策略。
             max_attempts = 3 if tools else 2
             for attempt in range(max_attempts):
                 try:
                     if payload.get("stream"):
-                        return self._chat_stream(payload, headers, on_text=on_text)
-                    return self._chat_once(payload, headers, on_text=on_text)
+                        result = self._chat_stream(payload, headers, on_text=on_text)
+                    else:
+                        result = self._chat_once(payload, headers, on_text=on_text)
+                    _logger.info(
+                        "llm ok strategy=%s elapsed=%.1fs",
+                        strategy.get("label"),
+                        time.monotonic() - t0,
+                    )
+                    return result
                 except LLMError as exc:
                     last_error = exc
                     msg = str(exc)
                     status = _status_from_llm_error(msg)
                     body = msg
+                    is_timeout = _looks_like_timeout_error(msg)
+                    _logger.warning(
+                        "llm error strategy=%s status=%s attempt=%s/%s timeout=%s elapsed=%.1fs err=%s",
+                        strategy.get("label"),
+                        status,
+                        attempt + 1,
+                        max_attempts,
+                        is_timeout,
+                        time.monotonic() - t0,
+                        redact_log_text(msg[:500]),
+                    )
+
+                    # 超时：不原地空等重试，切下一套兜底方案
+                    if is_timeout:
+                        if strategy_index + 1 < len(strategies):
+                            _emit_status(
+                                on_status,
+                                "当前模型响应较慢，正在切换备用模型…",
+                            )
+                            break
+                        raise LLMError(
+                            "请求超时：模型长时间无响应。已尝试备用方案仍失败，"
+                            "请稍后重试或更换模型。"
+                        ) from exc
+
                     if _looks_like_transient_error(status, body) and attempt + 1 < max_attempts:
+                        _emit_status(on_status, "请求遇到临时限流，正在重试…")
                         time.sleep(0.4 * (2**attempt))
                         continue
+
                     # 工具路由 / 部分 4xx：换下一策略（专用 tool 模型或非流式）。
                     # 401/403 等鉴权错误立即失败，避免无意义重试。
-                    if (
+                    can_switch = (
                         strategy_index + 1 < len(strategies)
                         and tools
                         and (
                             _looks_like_tool_route_error(status, body)
                             or status in {400, 404, 422, 502, 503}
+                            or is_timeout
                         )
-                    ):
+                    )
+                    if can_switch:
+                        if status in _NON_RETRYABLE_CLIENT_STATUS or status in {502, 503}:
+                            _emit_status(
+                                on_status,
+                                "当前模型不可用，正在切换备用模型…",
+                            )
+                        else:
+                            _emit_status(
+                                on_status,
+                                "当前模型响应较慢，正在切换备用模型…",
+                            )
                         break
+                    if status in {401, 403}:
+                        raise
                     raise
         assert last_error is not None
         raise last_error
@@ -224,12 +461,17 @@ class OpenAICompatClient:
             fallbacks = _tool_fallbacks_for(model)
             if force_tool_models and fallbacks:
                 payload["model"] = fallbacks[0]
-                if len(fallbacks) > 1:
-                    payload["models"] = fallbacks[1:4]
+                rest = _cap_openrouter_models(fallbacks[1:])
+                if rest:
+                    payload["models"] = rest
             elif model == "openrouter/free" or str(model).endswith(":free"):
-                # 主模型仍用用户选择；同时挂上 tool 能力更稳的免费兜底。
-                if fallbacks:
-                    payload["models"] = fallbacks[:4]
+                # 主模型仍用用户选择；同时挂上 tool 能力更稳的免费兜底（最多 3 个）。
+                capped = _cap_openrouter_models(fallbacks)
+                if capped:
+                    payload["models"] = capped
+            # 防御：任何分支 models 都不超过上限
+            if "models" in payload:
+                payload["models"] = _cap_openrouter_models(list(payload["models"]))
         return payload
 
     def _chat_stream(
@@ -305,6 +547,10 @@ class OpenAICompatClient:
 
         except LLMError:
             raise
+        except httpx.TimeoutException as exc:
+            if _looks_like_ssl_error(exc):
+                raise LLMError(f"{_SSL_HINT} 原始错误: {exc}") from exc
+            raise LLMError(f"请求失败: The read operation timed out") from exc
         except httpx.HTTPError as exc:
             if _looks_like_ssl_error(exc):
                 raise LLMError(f"{_SSL_HINT} 原始错误: {exc}") from exc
@@ -337,6 +583,10 @@ class OpenAICompatClient:
         body["stream"] = False
         try:
             resp = self.client.post(url, json=body, headers=headers)
+        except httpx.TimeoutException as exc:
+            if _looks_like_ssl_error(exc):
+                raise LLMError(f"{_SSL_HINT} 原始错误: {exc}") from exc
+            raise LLMError(f"请求失败: The read operation timed out") from exc
         except httpx.HTTPError as exc:
             if _looks_like_ssl_error(exc):
                 raise LLMError(f"{_SSL_HINT} 原始错误: {exc}") from exc
@@ -380,15 +630,6 @@ class OpenAICompatClient:
         return ChatResult(content=content, tool_calls=tool_calls)
 
 
-def _status_from_llm_error(message: str) -> int:
-    text = message or ""
-    if text.startswith("HTTP "):
-        parts = text.split(":", 1)[0].split()
-        if len(parts) >= 2 and parts[1].isdigit():
-            return int(parts[1])
-    return 0
-
-
 def scripted_write_hello() -> LLMClient:
     """Mock 模型：脚本化返回 write_file hello.txt。"""
 
@@ -398,6 +639,7 @@ def scripted_write_hello() -> LLMClient:
             messages: list[dict[str, Any]],
             tools: list[dict[str, Any]] | None = None,
             on_text: Callable[[str], None] | None = None,
+            on_status: Callable[[str], None] | None = None,
         ) -> ChatResult:
             # 以最后一条是否为用户消息判断是否首次调工具，避免第二次任务不再写文件
             last = messages[-1] if messages else {}
