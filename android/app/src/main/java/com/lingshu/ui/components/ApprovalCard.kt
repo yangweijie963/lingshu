@@ -24,7 +24,8 @@ fun ApprovalCard(
     modifier: Modifier = Modifier
 ) {
     val colors = lingshuColors()
-    val reasonMonospace = looksLikeCommandOrPath(approval.reason)
+    // 审批原因一律纯文本：避免 Markdown 吞掉 Windows 路径反斜杠（\U \A \L 等）
+    val useMono = looksLikeCommandOrPath(approval.reason) || approval.reason.contains('\\')
 
     Column(
         modifier = modifier
@@ -44,16 +45,16 @@ fun ApprovalCard(
                 .border(1.dp, colors.border, MaterialTheme.shapes.small)
                 .background(colors.surfaceMuted, MaterialTheme.shapes.small)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
-            if (reasonMonospace) {
-                Text(
-                    text = approval.reason,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = colors.textPrimary,
-                    modifier = reasonModifier
-                )
-            } else {
-                MarkdownText(text = approval.reason, modifier = reasonModifier)
-            }
+            Text(
+                text = approval.reason,
+                style = if (useMono) {
+                    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                } else {
+                    MaterialTheme.typography.bodySmall
+                },
+                color = colors.textPrimary,
+                modifier = reasonModifier
+            )
         }
         Row(
             modifier = Modifier
@@ -80,10 +81,14 @@ fun ApprovalCard(
 private fun looksLikeCommandOrPath(reason: String): Boolean {
     val t = reason.trim()
     if (t.isEmpty()) return false
+    if (t.contains("该命令可能有破坏性")) return true
     if (t.startsWith("/") || t.startsWith("~/") || t.startsWith("./")) return true
     if (Regex("""^[A-Za-z]:\\""").containsMatchIn(t)) return true
+    if (t.contains('\\')) return true
     if (t.contains('/') && !t.contains(' ') && t.length < 120) return true
     val first = t.lineSequence().first().trim()
-    return Regex("""^(npm|pnpm|yarn|git|cd|curl|wget|python|node|bash|sh|sudo|docker)\b""", RegexOption.IGNORE_CASE)
-        .containsMatchIn(first)
+    return Regex(
+        """^(npm|pnpm|yarn|git|cd|curl|wget|python|node|bash|sh|sudo|docker)\b""",
+        RegexOption.IGNORE_CASE
+    ).containsMatchIn(first)
 }

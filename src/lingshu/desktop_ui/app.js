@@ -169,6 +169,7 @@
     pendingApprovalId: null,
     pendingApprovalReason: "",
     listTimer: null,
+    busyWatchTimer: null,
     threadStatus: "",
     diffFiles: [],
     selectedDiffPath: null,
@@ -521,6 +522,16 @@
     });
   }
 
+  /** 完整标题：`# 标题`；流式半截 `### ` / `###` 不算完整，避免渲染死循环。 */
+  function isCompleteMarkdownHeading(line) {
+    return /^(#{1,6})[ \t]+\S/.test(String(line || ""));
+  }
+
+  /** 流式过程中仅有 `#`/`### `/`##\t` 尚无标题正文。 */
+  function isStreamingHeadingPrefix(line) {
+    return /^(#{1,6})([ \t]*)$/.test(String(line || ""));
+  }
+
   function renderMarkdown(text) {
     const src = String(text || "");
     const blocks = [];
@@ -533,7 +544,20 @@
     const lines = replaced.split("\n");
     const out = [];
     let idx = 0;
+    // 硬护栏：任何分支都不得让 idx 停滞（流式 `### ` 曾导致死循环卡死「运行中」）
+    let guard = 0;
+    const guardLimit = Math.max(64, lines.length * 4 + 64);
     while (idx < lines.length) {
+      if (++guard > guardLimit) {
+        while (idx < lines.length) {
+          const rest = lines[idx];
+          if (String(rest || "").trim()) {
+            out.push(`<p class="md-p">${escapeHtml(rest)}</p>`);
+          }
+          idx += 1;
+        }
+        break;
+      }
       const rawLine = lines[idx];
       const trimmed = rawLine.trim();
       if (!trimmed) {
@@ -545,8 +569,14 @@
         idx += 1;
         continue;
       }
-      const heading = /^(#{1,6})\s+(.+)$/.exec(rawLine);
-      if (heading) {
+      // 流式半截标题：先按段落展示，等后续 delta 补全后再变成真正 h1–h6
+      if (isStreamingHeadingPrefix(rawLine)) {
+        out.push(`<p class="md-p">${escapeHtml(rawLine)}</p>`);
+        idx += 1;
+        continue;
+      }
+      const heading = /^(#{1,6})[ \t]+(.+)$/.exec(rawLine);
+      if (heading && String(heading[2] || "").trim()) {
         const level = heading[1].length;
         const title = inlineMarkdown(escapeHtml(heading[2].trim()));
         out.push(`<h${level} class="md-h${level}">${title}</h${level}>`);
@@ -566,7 +596,7 @@
           const rowLine = lines[idx];
           const rowTrim = rowLine.trim();
           if (!rowTrim || rowTrim.startsWith("@@BLOCK")) break;
-          if (/^#{1,6}\s+/.test(rowLine)) break;
+          if (isCompleteMarkdownHeading(rowLine) || isStreamingHeadingPrefix(rowLine)) break;
           if (!rowTrim.includes("|")) break;
           if (isTableSeparatorRow(rowLine)) break;
           bodyRows.push(splitTableRow(rowLine));
@@ -621,13 +651,15 @@
         );
         continue;
       }
+      const paraStart = idx;
       const para = [];
       while (idx < lines.length) {
         const line = lines[idx];
         const t = line.trim();
         if (!t) break;
         if (t.startsWith("@@BLOCK")) break;
-        if (/^#{1,6}\s+/.test(line)) break;
+        // 只在「完整标题」处断开段落；半截 `### ` 已在上方单独处理
+        if (isCompleteMarkdownHeading(line) || isStreamingHeadingPrefix(line)) break;
         if (/^[-*]\s+/.test(line) || /^\d+\.\s+/.test(line)) break;
         if (
           t.includes("|") &&
@@ -638,6 +670,12 @@
         }
         para.push(line);
         idx += 1;
+      }
+      if (!para.length) {
+        // 保底：绝不停滞（历史上 `### ` 会在此空转）
+        out.push(`<p class="md-p">${escapeHtml(lines[paraStart] || "")}</p>`);
+        idx = Math.max(idx, paraStart + 1);
+        continue;
       }
       const paraHtml = inlineMarkdown(escapeHtml(para.join("\n")).replace(/\n/g, "<br>"));
       out.push(`<p class="md-p">${paraHtml}</p>`);
@@ -695,7 +733,12 @@
       bubble.appendChild(wrap);
       bindMarkdownCopy(wrap, text);
     }
-    wrap.innerHTML = renderMarkdown(text);
+    try {
+      wrap.innerHTML = renderMarkdown(text);
+    } catch (err) {
+      // 单条渲染异常不得中断流式接收 / done 状态切换
+      wrap.textContent = String(text || "");
+    }
   }
 
   function finalizeStreamNode() {
@@ -1463,6 +1506,62 @@
       el.modelSelect.disabled = !state.threadId;
     }
     updateSendButton();
+    // 运行中/待审批：启动轻量校准，防止 SSE/长轮询漏收 done 后永远卡在「运行中」
+    if (status === "running" || status === "waiting_approval") {
+      ensureBusyWatchdog();
+    } else {
+      clearBusyWatchdog();
+    }
+  }
+
+  function clearBusyWatchdog() {
+    if (state.busyWatchTimer) {
+      clearInterval(state.busyWatchTimer);
+      state.busyWatchTimer = null;
+    }
+  }
+
+  function ensureBusyWatchdog() {
+    if (state.busyWatchTimer) return;
+    state.busyWatchTimer = setInterval(() => {
+      const tid = state.threadId;
+      if (!tid) return;
+      if (state.threadStatus !== "running" && state.threadStatus !== "waiting_approval") {
+        clearBusyWatchdog();
+        return;
+      }
+      syncThreadFromServer(tid).catch(() => {});
+    }, 2500);
+  }
+
+  /**
+   * 断线/漏事件兜底：拉取会话详情状态，并按 after=lastEventId 补齐缺失事件。
+   * 一旦后端已是 idle，立刻退出「运行中」并渲染最终 assistant。
+   */
+  async function syncThreadFromServer(tid) {
+    if (!tid || state.threadId !== tid) return;
+    const detail = await api(`/v1/threads/${tid}`);
+    if (state.threadId !== tid) return;
+    if (detail && detail.status) {
+      setThreadStatus(detail.status);
+    }
+    if (detail && detail.title && el.threadTitle) {
+      el.threadTitle.textContent = detail.title;
+    }
+    const data = await api(`/v1/threads/${tid}/events?after=${state.lastEventId}`);
+    if (state.threadId !== tid) return;
+    if (data.truncated) {
+      showTruncationNotice(data.truncated_before_id || 0);
+    }
+    for (const event of data.events || []) {
+      try {
+        handleEvent(event);
+      } catch (err) {
+        console.error("syncThreadFromServer handleEvent failed", err);
+      }
+      state.lastEventId = Math.max(state.lastEventId, event.id || 0);
+    }
+    refreshThreads().catch(() => {});
   }
 
 
@@ -2387,6 +2486,7 @@
     state.threadId = id;
     state.lastEventId = 0;
     state.polling = false;
+    clearBusyWatchdog();
     state.pendingApprovalId = null;
     state.pendingApprovalReason = "";
     state.queueItems = [];
@@ -2412,7 +2512,11 @@
       showTruncationNotice(detail.truncated_before_id || 0);
     }
     for (const event of detail.events || []) {
-      handleEvent(event, { initial: true });
+      try {
+        handleEvent(event, { initial: true });
+      } catch (err) {
+        console.error("selectThread handleEvent failed", err);
+      }
       state.lastEventId = Math.max(state.lastEventId, event.id || 0);
     }
     for (const approval of detail.approvals || []) {
@@ -2726,11 +2830,48 @@
           showTruncationNotice(data.truncated_before_id || 0);
         }
         for (const event of data.events || []) {
-          handleEvent(event);
+          // 单条事件异常不得阻塞后续事件与 lastEventId 前进（否则 done 永远到不了）
+          try {
+            handleEvent(event);
+          } catch (err) {
+            console.error("handleEvent failed", err);
+          }
           state.lastEventId = Math.max(state.lastEventId, event.id || 0);
+        }
+        // 批次结束后若仍显示忙碌，轻量校准一次状态（补拉 after_id）
+        if (
+          state.threadId === tid &&
+          (state.threadStatus === "running" || state.threadStatus === "waiting_approval")
+        ) {
+          try {
+            const detail = await api(`/v1/threads/${tid}`);
+            if (state.threadId === tid && detail && detail.status) {
+              if (detail.status !== state.threadStatus) {
+                setThreadStatus(detail.status);
+              }
+              if (
+                detail.status === "idle" ||
+                detail.status === "error" ||
+                (typeof detail.event_count === "number" &&
+                  detail.event_count > state.lastEventId)
+              ) {
+                await syncThreadFromServer(tid);
+              }
+            }
+          } catch (_) {
+            /* ignore soft sync errors */
+          }
         }
       } catch (err) {
         await sleep(1500);
+        // 断线重连：按 after=lastEventId 补拉遗漏事件
+        if (state.polling && state.threadId === tid) {
+          try {
+            await syncThreadFromServer(tid);
+          } catch (_) {
+            /* ignore */
+          }
+        }
       }
     }
   }

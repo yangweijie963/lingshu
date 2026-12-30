@@ -98,11 +98,16 @@ class PendingApproval:
     allowed: bool = False
 
 
+# 终态/控制状态：全局 SSE 队列满时也必须优先送达，绝不能静默丢掉。
+_STATUS_CONTROL_VALUES = frozenset({"idle", "waiting_approval", "error"})
+
+
 @dataclass
 class ThreadStatusSubscriber:
     """全局会话状态 SSE 订阅者：serve 侧阻塞读 queue。"""
 
-    queue: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=256))
+    # 加大容量：高频状态抖动时减少丢弃；控制态仍有强制入队兜底。
+    queue: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=1024))
     closed: bool = False
 
     def close(self) -> None:
@@ -378,17 +383,41 @@ class LingshuHub:
         for sub in subs:
             if sub.closed:
                 continue
+            self._enqueue_status_payload(sub, payload)
+
+    def _enqueue_status_payload(
+        self, sub: "ThreadStatusSubscriber", payload: dict[str, Any]
+    ) -> None:
+        """入队状态推送；队列满时丢弃最旧事件，确保 idle/waiting_approval/error 必达。"""
+        try:
+            sub.queue.put_nowait(payload)
+            return
+        except queue.Full:
+            pass
+        is_control = str(payload.get("status") or "") in _STATUS_CONTROL_VALUES
+        # 丢掉最旧一条后重试
+        try:
+            sub.queue.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            sub.queue.put_nowait(payload)
+            return
+        except queue.Full:
+            pass
+        if not is_control:
+            return
+        # 控制态：继续腾空直到放得下（最多清空一轮）
+        for _ in range(64):
+            try:
+                sub.queue.get_nowait()
+            except queue.Empty:
+                break
             try:
                 sub.queue.put_nowait(payload)
+                return
             except queue.Full:
-                try:
-                    _ = sub.queue.get_nowait()
-                except queue.Empty:
-                    pass
-                try:
-                    sub.queue.put_nowait(payload)
-                except queue.Full:
-                    pass
+                continue
 
     def _emit_status(self, state: ThreadState, prev_status: str | None, **extra: Any) -> None:
         with state.lock:

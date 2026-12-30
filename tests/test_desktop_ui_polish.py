@@ -102,6 +102,8 @@ samples.push(renderMarkdown("# 标题一\\n## 标题二"));
 samples.push(renderMarkdown("| A | B |\\n| --- | ---: |\\n| 1 | 2 |"));
 samples.push(renderMarkdown("`src\\\\lingshu\\\\*.py`"));
 samples.push(renderMarkdown("普通路径 src\\\\lingshu\\\\app.js"));
+samples.push(renderMarkdown("### "));
+samples.push(renderMarkdown("### 📁 工作目录结构"));
 console.log(JSON.stringify(samples));
 """
     import json
@@ -141,6 +143,10 @@ console.log(JSON.stringify(samples));
     # 反斜杠在 HTML 文本中原样保留（经 escapeHtml，不剥离）
     assert "src\\lingshu\\*.py" in rendered[2]
     assert "src\\lingshu\\app.js" in rendered[3]
+    # 流式半截标题不得挂死；完整 emoji 标题正常
+    assert "md-p" in rendered[4] and "###" in rendered[4]
+    assert "md-h3" in rendered[5]
+    assert "📁" in rendered[5] or "工作目录" in rendered[5]
 
 
 def test_approval_order_finalizes_stream_before_system() -> None:
