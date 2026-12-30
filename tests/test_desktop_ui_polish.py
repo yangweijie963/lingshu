@@ -20,6 +20,8 @@ APP_CSS = ROOT / "src" / "lingshu" / "desktop_ui" / "app.css"
 
 OPENROUTER_FREE_MODELS = [
     "openrouter/free",
+    "scaledown/toolcall:free",
+    "scaledown/toolcall-fast:free",
     "z-ai/glm-5.3:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-super-vl:free",
@@ -100,6 +102,8 @@ samples.push(renderMarkdown("# 标题一\\n## 标题二"));
 samples.push(renderMarkdown("| A | B |\\n| --- | ---: |\\n| 1 | 2 |"));
 samples.push(renderMarkdown("`src\\\\lingshu\\\\*.py`"));
 samples.push(renderMarkdown("普通路径 src\\\\lingshu\\\\app.js"));
+samples.push(renderMarkdown("### "));
+samples.push(renderMarkdown("### 📁 工作目录结构"));
 console.log(JSON.stringify(samples));
 """
     import json
@@ -139,6 +143,10 @@ console.log(JSON.stringify(samples));
     # 反斜杠在 HTML 文本中原样保留（经 escapeHtml，不剥离）
     assert "src\\lingshu\\*.py" in rendered[2]
     assert "src\\lingshu\\app.js" in rendered[3]
+    # 流式半截标题不得挂死；完整 emoji 标题正常
+    assert "md-p" in rendered[4] and "###" in rendered[4]
+    assert "md-h3" in rendered[5]
+    assert "📁" in rendered[5] or "工作目录" in rendered[5]
 
 
 def test_approval_order_finalizes_stream_before_system() -> None:
@@ -156,8 +164,8 @@ def test_approval_order_finalizes_stream_before_system() -> None:
 
 def test_backslash_preservation_uses_text_content() -> None:
     js = APP_JS.read_text(encoding="utf-8")
-    # 审批对话框与系统气泡使用 textContent，避免反斜杠被 HTML 吃掉
-    assert "el.approvalReason.textContent = state.pendingApprovalReason" in js
+    # 内联审批卡片与系统气泡使用 textContent，避免反斜杠被 HTML 吃掉
+    assert "body.textContent = state.pendingApprovalReason" in js or "textContent = state.pendingApprovalReason" in js
     assert "bubble.textContent = text == null ? \"\" : String(text)" in js
     # 不应存在对审批 reason 的反斜杠剥离
     assert re.search(r"pendingApprovalReason.*replace\(/\\+/", js) is None

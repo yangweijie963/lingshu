@@ -307,15 +307,22 @@ def build_message_content(
                     "image_url": {"url": f"data:{mime};base64,{b64}"},
                 }
             )
-            parts_text.append(f"[图片附件 {name} · {format_size(size)}]")
+            parts_text.append(
+                f"[用户上传的图片附件 {name} · {format_size(size)}；像素已随消息提供，"
+                f"请直接依据图片内容回答，不要到工作区查找同名文件]"
+            )
         elif kind == "text":
             body, truncated = _read_text_capped(data)
             note = _truncate_note(name, truncated)
-            parts_text.append(f"[上传文件 {name}{note}]\n{body}")
+            parts_text.append(
+                f"[用户上传的附件 {name}{note} — 全文如下，请直接依据其内容回答，"
+                f"不要到工作区查找同名文件]\n{body}"
+            )
         else:
             parts_text.append(
-                f"[上传文件 {name} · {format_size(size)} · {mime}]\n"
+                f"[用户上传的附件 {name} · {format_size(size)} · {mime}]\n"
                 f"该二进制格式当前无法解析内容，仅提供文件名与大小供参考。"
+                f"不要到工作区查找同名文件。"
             )
 
     text_block = "\n\n".join(parts_text).strip()

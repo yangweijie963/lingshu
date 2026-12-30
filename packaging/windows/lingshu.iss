@@ -74,3 +74,29 @@ begin
   Result := True;
   // 用户配置（配对码、会话等）保留在 %USERPROFILE%\.lingshu
 end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  DesktopLink: string;
+  ExePath: string;
+begin
+  // 覆盖安装时刷新已有桌面快捷方式（Tasks:desktopicon 在 checkedonce 下默认不再勾选，不会更新 .lnk）
+  if CurStep = ssPostInstall then
+  begin
+    DesktopLink := ExpandConstant('{autodesktop}\{#MyAppName}.lnk');
+    ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+    if FileExists(DesktopLink) and FileExists(ExePath) then
+    begin
+      DeleteFile(DesktopLink);
+      CreateShellLink(
+        DesktopLink,
+        '',
+        ExePath,
+        '',
+        ExpandConstant('{app}'),
+        ExePath,
+        0,
+        SW_SHOWNORMAL);
+    end;
+  end;
+end;

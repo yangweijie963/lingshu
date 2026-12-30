@@ -26,6 +26,7 @@ class ToolContext:
     confirm_shell: bool = True
     confirm: ConfirmFn | None = None
     auto_approve: bool = False
+    confirm_writes: bool = False
     runner: CommandRunner | None = None
 
     def __post_init__(self) -> None:

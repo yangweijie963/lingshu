@@ -28,13 +28,21 @@ data class StatusResponse(
     val host: String
 )
 
+// 排队消息
+data class QueuedMessage(
+    val id: String,
+    val text: String = "",
+    @SerializedName("created_at") val createdAt: Double = 0.0
+)
+
 // 会话摘要
 data class ThreadSummary(
     val id: String,
     val title: String,
     val status: String, // "idle" | "running" | "waiting_approval" | "error"
     @SerializedName("created_at") val createdAt: Double,
-    @SerializedName("event_count") val eventCount: Int
+    @SerializedName("event_count") val eventCount: Int,
+    val queue: List<QueuedMessage> = emptyList()
 )
 
 // 会话列表响应
@@ -77,7 +85,8 @@ data class ThreadDetail(
     val events: List<ThreadEvent>,
     val approvals: List<ApprovalInfo>,
     val truncated: Boolean = false,
-    @SerializedName("truncated_before_id") val truncatedBeforeId: Int = 0
+    @SerializedName("truncated_before_id") val truncatedBeforeId: Int = 0,
+    val queue: List<QueuedMessage> = emptyList()
 )
 
 // 审批信息

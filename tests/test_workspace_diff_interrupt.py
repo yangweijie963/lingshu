@@ -156,12 +156,15 @@ def test_desktop_ui_mentions_diff_and_interrupt(hub_server) -> None:
     with httpx.Client(timeout=5.0) as client:
         page = client.get(f"{base}/app/")
         assert page.status_code == 200
-        assert "btn-interrupt" in page.text
+        # 中断入口收口到输入框发送/停止按钮，不再使用主栏「中断」
+        assert "btn-interrupt" not in page.text
+        assert 'id="btn-send"' in page.text
         assert "diff-file-list" in page.text
         js = client.get(f"{base}/app/app.js")
         assert js.status_code == 200
         assert "/v1/workspace/diff" in js.text
         assert "/interrupt" in js.text
+        assert "interruptThread" in js.text
 
 
 def test_interrupt_idle_thread_rejected(hub_server) -> None:
@@ -192,7 +195,7 @@ def test_interrupt_running_task_returns_idle(hub_server) -> None:
         def __init__(self) -> None:
             self.n = 0
 
-        def chat(self, messages, tools=None, on_text=None):
+        def chat(self, messages, tools=None, on_text=None, on_status=None):
             self.n += 1
             time.sleep(0.35)
             if self.n < 6:
@@ -282,7 +285,7 @@ def test_agent_raises_on_cancel() -> None:
     settings = Settings(workdir=Path("."), max_iterations=3)
 
     class OnceClient:
-        def chat(self, messages, tools=None, on_text=None):
+        def chat(self, messages, tools=None, on_text=None, on_status=None):
             return ChatResult(content="hi", tool_calls=[])
 
     cancelled = {"v": True}

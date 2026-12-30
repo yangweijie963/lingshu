@@ -22,7 +22,14 @@ def _run_shell(ctx: ToolContext, args: dict) -> str:
     if not decision.allowed:
         return err(decision.reason)
     if decision.needs_confirm and ctx.confirm_shell and not ctx.auto_approve:
-        if ctx.confirm is None or not ctx.confirm(decision.reason):
+        # 审批展示用原始命令：inspect_shell 内部 posix 规范化会吞掉 Windows `\`
+        # （C:\Users\... → C:Users...）。策略判定仍走 decision，仅展示文案用原文。
+        confirm_reason = decision.reason
+        if "\\" in command and "\\" not in (decision.reason or ""):
+            confirm_reason = f"该命令可能有破坏性，需要确认: {command}"
+        elif command and confirm_reason.startswith("该命令可能有破坏性，需要确认:"):
+            confirm_reason = f"该命令可能有破坏性，需要确认: {command}"
+        if ctx.confirm is None or not ctx.confirm(confirm_reason):
             return err("用户拒绝执行该命令", command=command)
 
     runner = ctx.runner or _host_runner

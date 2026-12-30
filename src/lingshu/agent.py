@@ -100,12 +100,20 @@ class Agent:
             self._raise_if_cancelled()
 
             def _stream(piece: str) -> None:
+                # 流式输出中也检查中断，避免数字/长文要等整段结束才停
+                self._raise_if_cancelled()
                 if on_text:
                     on_text(piece)
                 self._emit("delta", {"text": piece})
 
+            def _status(message: str) -> None:
+                # 复用 notice：桌面端与安卓 ChatEventNormalizer 均已兼容
+                self._emit("notice", {"text": message})
+
             try:
-                result: ChatResult = self.llm.chat(self.messages, tools, on_text=_stream)
+                result: ChatResult = self.llm.chat(
+                    self.messages, tools, on_text=_stream, on_status=_status
+                )
             except LLMError as exc:
                 # 多模态图片被拒：把最后一条 user content 压成纯文本后重试一次
                 if (
@@ -134,7 +142,9 @@ class Agent:
                 # 先跑完本轮全部 tool_result，再检查中断，避免留下半截 tool_calls
                 assistant_msg: dict[str, Any] = {
                     "role": "assistant",
-                    "content": result.content or None,
+                    # Prefer "" over null: several OpenRouter/free backends reject content:null
+                    # even when tool_calls are present.
+                    "content": result.content or "",
                     "tool_calls": [_tool_call_payload(tc) for tc in result.tool_calls],
                 }
                 self.messages.append(assistant_msg)

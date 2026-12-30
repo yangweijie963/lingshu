@@ -88,6 +88,18 @@ class ProjectStore:
             )
         return out
 
+    def most_recent_existing(self) -> Path | None:
+        """返回最近打开且仍存在的项目目录。"""
+        items = sorted(self._items, key=lambda x: float(x.get("last_opened") or 0), reverse=True)
+        for item in items:
+            try:
+                path = Path(str(item.get("path") or "")).expanduser().resolve()
+            except OSError:
+                continue
+            if path.is_dir():
+                return path
+        return None
+
     def touch(self, workdir: str, *, persist: bool = True) -> list[dict[str, Any]]:
         path = Path(workdir).expanduser().resolve()
         if not path.is_dir():

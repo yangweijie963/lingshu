@@ -57,6 +57,10 @@ def _write_file(ctx: ToolContext, args: dict) -> str:
     content = args.get("content")
     if content is None:
         return err("缺少 content")
+    if getattr(ctx, "confirm_writes", False) and not ctx.auto_approve:
+        rel = _rel(ctx, path)
+        if ctx.confirm is None or not ctx.confirm(f"写入文件需要批准：{rel}"):
+            return err("用户拒绝写入文件", path=rel)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = content if isinstance(content, str) else str(content)
     path.write_text(text, encoding="utf-8", newline="\n")
@@ -71,6 +75,10 @@ def _str_replace(ctx: ToolContext, args: dict) -> str:
     replace_all = bool(args.get("replace_all") or False)
     if old is None or new is None:
         return err("需要 old_string 与 new_string")
+    if getattr(ctx, "confirm_writes", False) and not ctx.auto_approve:
+        rel = _rel(ctx, path)
+        if ctx.confirm is None or not ctx.confirm(f"修改文件需要批准：{rel}"):
+            return err("用户拒绝修改文件", path=rel)
     if not path.exists():
         return err(f"文件不存在: {_rel(ctx, path)}")
     raw = path.read_bytes()

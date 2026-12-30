@@ -83,7 +83,10 @@ def test_openai_client_uses_verify_from_trust_helper(tmp_path, monkeypatch: pyte
     monkeypatch.setattr(httpx, "Client", FakeClient)
     settings = Settings(workdir=tmp_path, model="m", api_key="k", base_url="https://example.test/v1")
     client = OpenAICompatClient(settings)
-    assert captured["timeout"] == 120.0
+    timeout = captured["timeout"]
+    assert isinstance(timeout, httpx.Timeout)
+    assert timeout.connect == 15.0
+    assert timeout.read == 45.0
     assert captured["verify"] is sentinel
     assert client.client is not None
 
