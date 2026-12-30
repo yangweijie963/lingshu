@@ -92,4 +92,52 @@ class SessionLiveControlTest {
         val display = SessionDetailViewModel.filterDisplayEvents(events)
         assertTrue(display.isEmpty())
     }
+
+    @Test
+    fun planModeEvent_togglesBadgeWithoutEnteringChat() {
+        val on = SessionLiveControl.applyEvents(
+            listOf(ThreadEvent(20, "plan_mode", 2.0, mapOf("enabled" to true))),
+            SessionLiveControl.Snapshot(threadStatus = "idle")
+        )
+        assertTrue(on.planMode)
+        assertTrue(SessionDetailViewModel.filterDisplayEvents(
+            listOf(ThreadEvent(20, "plan_mode", 2.0, mapOf("enabled" to true)))
+        ).isEmpty())
+
+        val off = SessionLiveControl.applyEvents(
+            listOf(ThreadEvent(21, "plan_mode", 2.1, mapOf("enabled" to false))),
+            SessionLiveControl.Snapshot(planMode = true, pendingPlanEventId = 9)
+        )
+        assertFalse(off.planMode)
+        assertEquals(null, off.pendingPlanEventId)
+    }
+
+    @Test
+    fun planEvent_setsPendingCardAndPlanMode() {
+        val next = SessionLiveControl.applyEvents(
+            listOf(
+                ThreadEvent(
+                    30,
+                    "plan",
+                    3.0,
+                    mapOf("actions" to listOf("approve_execute", "revise"))
+                )
+            ),
+            SessionLiveControl.Snapshot(threadStatus = "idle")
+        )
+        assertTrue(next.planMode)
+        assertEquals(30, next.pendingPlanEventId)
+        val display = SessionDetailViewModel.filterDisplayEvents(
+            listOf(
+                ThreadEvent(
+                    30,
+                    "plan",
+                    3.0,
+                    mapOf("actions" to listOf("approve_execute", "revise"))
+                )
+            )
+        )
+        assertEquals(1, display.size)
+        assertEquals("plan", display[0].kind)
+    }
 }

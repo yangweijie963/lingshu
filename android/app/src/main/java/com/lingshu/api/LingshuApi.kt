@@ -39,6 +39,20 @@ interface LingshuApi {
     // 中断正在运行的任务
     @POST("/v1/threads/{id}/interrupt")
     suspend fun interruptThread(@Path("id") threadId: String): Response<ThreadSummary>
+
+    // 开关计划模式
+    @POST("/v1/threads/{id}/plan_mode")
+    suspend fun setPlanMode(
+        @Path("id") threadId: String,
+        @Body request: PlanModeRequest
+    ): Response<ThreadSummary>
+
+    // 批准执行 / 继续修改计划
+    @POST("/v1/threads/{id}/plan_action")
+    suspend fun planAction(
+        @Path("id") threadId: String,
+        @Body request: PlanActionRequest
+    ): Response<ThreadSummary>
     
     // 获取事件（长轮询）
     @GET("/v1/threads/{id}/events")

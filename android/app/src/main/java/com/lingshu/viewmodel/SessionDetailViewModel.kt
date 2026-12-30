@@ -7,8 +7,10 @@ import com.lingshu.api.ApprovalInfo
 import com.lingshu.api.DiffFile
 import com.lingshu.api.ThreadDetail
 import com.lingshu.api.ThreadEvent
+import com.lingshu.api.ThreadSummary
 import com.lingshu.repository.LingshuRepository
 import com.lingshu.repository.SessionGoneException
+import com.lingshu.ui.util.PlanMode
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -46,6 +48,15 @@ class SessionDetailViewModel(
 
     private val _queue = MutableStateFlow<List<com.lingshu.api.QueuedMessage>>(emptyList())
     val queue: StateFlow<List<com.lingshu.api.QueuedMessage>> = _queue
+
+    private val _planMode = MutableStateFlow(false)
+    val planMode: StateFlow<Boolean> = _planMode
+
+    private val _pendingPlanEventId = MutableStateFlow<Int?>(null)
+    val pendingPlanEventId: StateFlow<Int?> = _pendingPlanEventId
+
+    private val _planActionBusy = MutableStateFlow(false)
+    val planActionBusy: StateFlow<Boolean> = _planActionBusy
     
     private var isObservingEvents = false
 
@@ -73,6 +84,7 @@ class SessionDetailViewModel(
                 _pendingApprovals.value = detail.approvals
                 _threadStatus.value = detail.status
                 _queue.value = detail.queue
+                applyPlanState(detail.planMode, detail.events)
                 _uiState.value = DetailUiState.Success(detail)
                 _sessionGone.value = false
                 if (detail.truncated) {
@@ -114,8 +126,7 @@ class SessionDetailViewModel(
             _sendError.value = null
             val result = repository.postMessage(threadId, text)
             result.onSuccess {
-                _threadStatus.value = it.status
-                _queue.value = it.queue
+                applyThreadSummary(it)
                 loadDetail()
             }.onFailure { error ->
                 // 保留页面与输入，只显示错误
@@ -129,7 +140,7 @@ class SessionDetailViewModel(
             _sendError.value = null
             val result = repository.interruptThread(threadId)
             result.onSuccess {
-                _threadStatus.value = it.status
+                applyThreadSummary(it)
                 loadDetail()
             }.onFailure { error ->
                 _sendError.value = error.message ?: "中断失败"
@@ -141,6 +152,36 @@ class SessionDetailViewModel(
         _sendError.value = null
     }
     
+    fun setPlanMode(enabled: Boolean) {
+        viewModelScope.launch {
+            _sendError.value = null
+            val result = repository.setPlanMode(threadId, enabled)
+            result.onSuccess {
+                applyThreadSummary(it)
+                loadDetail()
+            }.onFailure { error ->
+                _sendError.value = error.message ?: "无法切换计划模式"
+            }
+        }
+    }
+
+    fun planAction(action: String) {
+        if (!PlanMode.isValidAction(action) || _planActionBusy.value) return
+        viewModelScope.launch {
+            _planActionBusy.value = true
+            _sendError.value = null
+            val result = repository.planAction(threadId, action)
+            result.onSuccess {
+                applyThreadSummary(it)
+                _pendingPlanEventId.value = null
+                loadDetail()
+            }.onFailure { error ->
+                _sendError.value = error.message ?: "计划操作失败"
+            }
+            _planActionBusy.value = false
+        }
+    }
+
     fun resolveApproval(approvalId: String, allow: Boolean) {
         viewModelScope.launch {
             val result = repository.resolveApproval(approvalId, allow)
@@ -179,12 +220,16 @@ class SessionDetailViewModel(
                             SessionLiveControl.Snapshot(
                                 pendingApprovals = _pendingApprovals.value,
                                 threadStatus = _threadStatus.value,
-                                queue = _queue.value
+                                queue = _queue.value,
+                                planMode = _planMode.value,
+                                pendingPlanEventId = _pendingPlanEventId.value
                             )
                         )
                         _pendingApprovals.value = control.pendingApprovals
                         _threadStatus.value = control.threadStatus
                         _queue.value = control.queue
+                        _planMode.value = control.planMode
+                        _pendingPlanEventId.value = control.pendingPlanEventId
                         if (control.shouldRefreshDiff) {
                             refreshDiff()
                         }
@@ -201,6 +246,7 @@ class SessionDetailViewModel(
                                 _threadStatus.value = detail.status
                                 _queue.value = detail.queue
                                 _pendingApprovals.value = detail.approvals
+                                applyPlanState(detail.planMode, allEvents)
                                 val current = (_uiState.value as? DetailUiState.Success)?.detail
                                 if (current != null) {
                                     _uiState.value = DetailUiState.Success(
@@ -208,7 +254,8 @@ class SessionDetailViewModel(
                                             status = detail.status,
                                             events = allEvents,
                                             approvals = detail.approvals,
-                                            queue = detail.queue
+                                            queue = detail.queue,
+                                            planMode = detail.planMode
                                         )
                                     )
                                 }
@@ -222,7 +269,8 @@ class SessionDetailViewModel(
                                     events = allEvents,
                                     approvals = _pendingApprovals.value,
                                     status = _threadStatus.value,
-                                    queue = _queue.value
+                                    queue = _queue.value,
+                                    planMode = _planMode.value
                                 )
                             )
                         }
@@ -251,7 +299,8 @@ class SessionDetailViewModel(
             "done",
             "completed",
             "turn_completed",
-            "approval"
+            "approval",
+            "plan_mode"
         )
 
         fun filterDisplayEvents(events: List<ThreadEvent>): List<ThreadEvent> =
@@ -271,6 +320,20 @@ class SessionDetailViewModel(
                 com.lingshu.api.QueuedMessage(id = id, text = text, createdAt = created)
             }
         }
+    }
+
+    private fun applyThreadSummary(summary: ThreadSummary) {
+        _threadStatus.value = summary.status
+        _queue.value = summary.queue
+        _planMode.value = summary.planMode
+        if (!summary.planMode) {
+            _pendingPlanEventId.value = null
+        }
+    }
+
+    private fun applyPlanState(planMode: Boolean, events: List<ThreadEvent>) {
+        _planMode.value = planMode
+        _pendingPlanEventId.value = PlanMode.pendingPlanEventId(events, planMode)
     }
 }
 

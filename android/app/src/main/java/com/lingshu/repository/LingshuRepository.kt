@@ -104,6 +104,32 @@ class LingshuRepository {
         }
     }
 
+    suspend fun setPlanMode(threadId: String, enabled: Boolean): Result<ThreadSummary> {
+        return try {
+            val response = api().setPlanMode(threadId, PlanModeRequest(enabled))
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception(parseError(response)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun planAction(threadId: String, action: String): Result<ThreadSummary> {
+        return try {
+            val response = api().planAction(threadId, PlanActionRequest(action))
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception(parseError(response)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun getWorkspaceDiff(): Result<WorkspaceDiffResponse> {
         return try {
             val response = api().getWorkspaceDiff()
