@@ -16,11 +16,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from lingshu.procutil import windows_no_window_kwargs
 from lingshu.redact import redact_text
 from lingshu.textcodec import decode_text
+
+_MASK_RE_SUFFIX = 4
 
 
 def lingshu_home() -> Path:
@@ -78,8 +81,33 @@ def save_project_mcp_config(workdir: Path, servers: dict[str, Any]) -> Path:
     return path
 
 
+def mask_secret(value: str | None) -> str:
+    """脱敏密钥：保留末尾若干位，如 ****1093。"""
+    text = str(value or "")
+    if not text:
+        return ""
+    if len(text) <= _MASK_RE_SUFFIX:
+        return "*" * len(text)
+    return ("*" * 4) + text[-_MASK_RE_SUFFIX:]
+
+
+def is_masked_secret(value: str | None, original: str | None = None) -> bool:
+    """判断前端回传的是否为脱敏占位（未修改）。"""
+    text = str(value or "").strip()
+    if not text:
+        return False
+    if text == "***" or text == "********":
+        return True
+    if text.startswith("****") and len(text) >= 4 + min(_MASK_RE_SUFFIX, 1):
+        if original and mask_secret(original) == text:
+            return True
+        # 形如 ****1093 的占位一律视为未改
+        return all(ch == "*" for ch in text[:-_MASK_RE_SUFFIX]) if len(text) > _MASK_RE_SUFFIX else True
+    return False
+
+
 def redact_mcp_config_for_ui(cfg: dict[str, Any]) -> dict[str, Any]:
-    """脱敏展示：Bearer token / env 密钥。"""
+    """脱敏展示：Bearer token / env 密钥。绝不回传明文 bearer_token/token。"""
     out: dict[str, Any] = {}
     for k, v in (cfg or {}).items():
         if not isinstance(v, dict):
@@ -91,15 +119,22 @@ def redact_mcp_config_for_ui(cfg: dict[str, Any]) -> dict[str, Any]:
             safe_h = {}
             for hk, hv in headers.items():
                 if re_secret_header(str(hk)):
-                    safe_h[hk] = "***"
+                    safe_h[hk] = mask_secret(str(hv)) if str(hv) else "***"
                 else:
                     safe_h[hk] = redact_text(str(hv))
             item["headers"] = safe_h
         env = item.get("env")
         if isinstance(env, dict):
             item["env"] = {ek: "***" for ek in env}
-        if item.get("token"):
-            item["token"] = "***"
+        has_bearer = False
+        for key in ("bearer_token", "token", "auth_token"):
+            if item.get(key):
+                has_bearer = True
+                item[key] = mask_secret(str(item[key]))
+        item["has_bearer_token"] = has_bearer or bool(
+            isinstance(headers, dict)
+            and any(re_secret_header(str(hk)) for hk in headers)
+        )
         out[k] = item
     return out
 
@@ -107,6 +142,36 @@ def redact_mcp_config_for_ui(cfg: dict[str, Any]) -> dict[str, Any]:
 def re_secret_header(name: str) -> bool:
     n = name.lower()
     return n in {"authorization", "x-api-key"} or "token" in n or "secret" in n or "key" in n
+
+
+def is_loopback_url(url: str) -> bool:
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return host in {"127.0.0.1", "localhost", "::1"} or host.startswith("127.")
+
+
+def merge_preserving_secrets(incoming: dict[str, Any], existing: dict[str, Any] | None) -> dict[str, Any]:
+    """保存配置时：若 bearer_token/token 为脱敏占位，则保留磁盘上的原值。"""
+    cfg = dict(incoming or {})
+    prev = existing if isinstance(existing, dict) else {}
+    for key in ("bearer_token", "token", "auth_token"):
+        if key in cfg and is_masked_secret(str(cfg.get(key) or ""), str(prev.get(key) or "") or None):
+            if prev.get(key):
+                cfg[key] = prev[key]
+            else:
+                cfg.pop(key, None)
+    headers = cfg.get("headers")
+    prev_headers = prev.get("headers") if isinstance(prev.get("headers"), dict) else {}
+    if isinstance(headers, dict):
+        merged_h = dict(headers)
+        for hk, hv in list(merged_h.items()):
+            if re_secret_header(str(hk)) and is_masked_secret(str(hv), str(prev_headers.get(hk) or "") or None):
+                if hk in prev_headers:
+                    merged_h[hk] = prev_headers[hk]
+        cfg["headers"] = merged_h
+    return cfg
 
 
 @dataclass
@@ -218,6 +283,12 @@ class _HttpJsonRpc:
         self._id = 0
         self._lock = threading.Lock()
         self._session = ""
+        self._loopback = is_loopback_url(url)
+        # 本机回环强制绕过系统代理，避免公司代理把 127.0.0.1 打成 502
+        if self._loopback:
+            self._opener = build_opener(ProxyHandler({}))
+        else:
+            self._opener = None
 
     def request(self, method: str, params: dict[str, Any] | None = None, timeout: float = 30.0) -> dict[str, Any]:
         with self._lock:
@@ -236,7 +307,8 @@ class _HttpJsonRpc:
                 headers["Mcp-Session-Id"] = self._session
             req = Request(self.url, data=body, headers=headers, method="POST")
             try:
-                with urlopen(req, timeout=timeout) as resp:
+                opener = self._opener.open if self._opener is not None else urlopen
+                with opener(req, timeout=timeout) as resp:
                     session = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
                     if session:
                         self._session = session
@@ -332,59 +404,110 @@ class McpManager:
         name = (name or "").strip()
         if not name:
             raise ValueError("服务器名称不能为空")
-        cfg = load_mcp_config(workdir)
-        servers = dict(cfg.get("servers") or {})
-        servers[name] = dict(config)
         if scope == "project":
             if workdir is None:
                 raise ValueError("项目级 MCP 需要 workdir")
-            # 仅写项目文件：读出现有项目配置
             proj_path = Path(workdir).expanduser().resolve() / ".lingshu" / "mcp.json"
             existing: dict[str, Any] = {}
             if proj_path.is_file():
                 try:
                     data = json.loads(proj_path.read_text(encoding="utf-8"))
-                    existing = data.get("mcpServers") or data.get("servers") or {}
+                    existing = dict(data.get("mcpServers") or data.get("servers") or {})
                 except (OSError, json.JSONDecodeError):
                     existing = {}
-            existing[name] = dict(config)
+            existing[name] = merge_preserving_secrets(dict(config), existing.get(name) if isinstance(existing.get(name), dict) else {})
             save_project_mcp_config(Path(workdir), existing)
         else:
-            # 用户级：合并用户文件
             user_path = lingshu_home() / "mcp.json"
             existing = {}
             if user_path.is_file():
                 try:
                     data = json.loads(user_path.read_text(encoding="utf-8"))
-                    existing = data.get("mcpServers") or data.get("servers") or {}
+                    existing = dict(data.get("mcpServers") or data.get("servers") or {})
                 except (OSError, json.JSONDecodeError):
                     existing = {}
-            existing[name] = dict(config)
+            existing[name] = merge_preserving_secrets(dict(config), existing.get(name) if isinstance(existing.get(name), dict) else {})
             save_user_mcp_config(existing)
         self.reload(workdir)
         return {"ok": True, "server": next(s for s in self.list_servers() if s["name"] == name)}
 
-    def delete_server(self, name: str, *, scope: str = "user", workdir: Path | None = None) -> dict[str, Any]:
-        if scope == "project" and workdir is not None:
-            proj_path = Path(workdir).expanduser().resolve() / ".lingshu" / "mcp.json"
-            if proj_path.is_file():
-                data = json.loads(proj_path.read_text(encoding="utf-8"))
-                servers = data.get("mcpServers") or data.get("servers") or {}
-                servers.pop(name, None)
-                save_project_mcp_config(Path(workdir), servers)
+    def _read_scope_servers(self, *, scope: str, workdir: Path | None) -> tuple[Path | None, dict[str, Any]]:
+        if scope == "project":
+            if workdir is None:
+                return None, {}
+            path = Path(workdir).expanduser().resolve() / ".lingshu" / "mcp.json"
         else:
-            user_path = lingshu_home() / "mcp.json"
-            if user_path.is_file():
-                data = json.loads(user_path.read_text(encoding="utf-8"))
-                servers = data.get("mcpServers") or data.get("servers") or {}
-                servers.pop(name, None)
+            path = lingshu_home() / "mcp.json"
+        if not path.is_file():
+            return path, {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            servers = data.get("mcpServers") or data.get("servers") or {}
+            return path, dict(servers) if isinstance(servers, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return path, {}
+
+    def delete_server(self, name: str, *, scope: str = "user", workdir: Path | None = None) -> dict[str, Any]:
+        """从指定作用域删除并落盘；默认同时尝试用户级，避免假成功。"""
+        name = (name or "").strip()
+        removed_from: list[str] = []
+
+        def _delete_in(scope_name: str) -> bool:
+            path, servers = self._read_scope_servers(scope=scope_name, workdir=workdir)
+            if name not in servers:
+                return False
+            servers = dict(servers)
+            servers.pop(name, None)
+            if scope_name == "project":
+                if workdir is None:
+                    return False
+                save_project_mcp_config(Path(workdir), servers)
+            else:
                 save_user_mcp_config(servers)
+            # 校验落盘
+            _path2, verify = self._read_scope_servers(scope=scope_name, workdir=workdir)
+            if name in verify:
+                raise RuntimeError(f"删除 MCP 后仍存在于 {scope_name} 配置：{path}")
+            return True
+
+        scopes = [scope]
+        # 用户未显式指定 project 时，也清理用户级；显式 user 时额外扫一眼 project 以免残留
+        if scope == "user" and workdir is not None:
+            scopes.append("project")
+        elif scope == "project":
+            scopes.append("user")
+
+        for sc in scopes:
+            try:
+                if _delete_in(sc):
+                    removed_from.append(sc)
+            except RuntimeError:
+                raise
+            except Exception:
+                continue
+
         with self._lock:
             self._close_locked(name)
         self.reload(workdir)
-        return {"ok": True}
+        # 若两个作用域都没有该名，仍返回 ok（幂等）；但若磁盘仍能 load 到则失败
+        still = any(s["name"] == name for s in self.list_servers())
+        if still and not removed_from:
+            # 可能在另一作用域；强制再删一次用户级空写
+            path, servers = self._read_scope_servers(scope="user", workdir=workdir)
+            if name in servers:
+                servers.pop(name, None)
+                save_user_mcp_config(servers)
+                with self._lock:
+                    self._close_locked(name)
+                self.reload(workdir)
+                still = any(s["name"] == name for s in self.list_servers())
+        if still:
+            raise RuntimeError(f"删除 MCP 服务器失败，配置中仍存在：{name}")
+        return {"ok": True, "name": name, "removed_from": removed_from or [scope]}
 
     def set_enabled(self, name: str, enabled: bool, *, workdir: Path | None = None) -> dict[str, Any]:
+        # 先确保内存中有该 server（可能因上次停用被误删，从磁盘 reload）
+        self.reload(workdir)
         with self._lock:
             state = self.servers.get(name)
             if state is None:
@@ -392,22 +515,44 @@ class McpManager:
             state.enabled = bool(enabled)
             state.config["enabled"] = bool(enabled)
             cfg = dict(state.config)
-        # 写回用户配置（若存在）
-        user_path = lingshu_home() / "mcp.json"
-        if user_path.is_file():
-            data = json.loads(user_path.read_text(encoding="utf-8"))
-            servers = data.get("mcpServers") or data.get("servers") or {}
-            if name in servers and isinstance(servers[name], dict):
-                servers[name]["enabled"] = bool(enabled)
+
+        updated = False
+        for scope_name in ("user", "project"):
+            path, servers = self._read_scope_servers(scope=scope_name, workdir=workdir)
+            if name not in servers or not isinstance(servers.get(name), dict):
+                continue
+            servers = dict(servers)
+            servers[name] = dict(servers[name])
+            servers[name]["enabled"] = bool(enabled)
+            if scope_name == "project":
+                if workdir is None:
+                    continue
+                save_project_mcp_config(Path(workdir), servers)
+            else:
                 save_user_mcp_config(servers)
+            updated = True
+
         if not enabled:
             with self._lock:
-                self._close_locked(name)
                 state = self.servers.get(name)
-                if state:
+                if state is not None:
+                    if state._client is not None:
+                        try:
+                            state._client.close()
+                        except Exception:
+                            pass
+                        state._client = None
                     state.status = "idle"
                     state.tools = []
-        return {"ok": True, "name": name, "enabled": bool(enabled), "config": redact_mcp_config_for_ui({name: cfg}).get(name)}
+                    state.enabled = False
+                    # 注意：停用时绝不 pop 出 self.servers，否则二次切换会 404
+        return {
+            "ok": True,
+            "name": name,
+            "enabled": bool(enabled),
+            "persisted": updated,
+            "config": redact_mcp_config_for_ui({name: cfg}).get(name),
+        }
 
     def test_connection(self, name: str) -> dict[str, Any]:
         with self._lock:
@@ -536,12 +681,13 @@ class McpManager:
         headers = {}
         if isinstance(cfg.get("headers"), dict):
             headers.update({str(k): str(v) for k, v in cfg["headers"].items()})
-        token = str(cfg.get("token") or "").strip()
+        token = str(cfg.get("bearer_token") or cfg.get("token") or cfg.get("auth_token") or "").strip()
         if token and "Authorization" not in headers and "authorization" not in {h.lower() for h in headers}:
             headers["Authorization"] = f"Bearer {token}"
         return _HttpJsonRpc(url, headers)
 
     def _close_locked(self, name: str) -> None:
+        """关闭客户端并从内存移除（仅用于删除服务器）。"""
         state = self.servers.pop(name, None)
         if state and state._client is not None:
             try:

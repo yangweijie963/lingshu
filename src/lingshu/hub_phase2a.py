@@ -296,13 +296,16 @@ class Phase2AMixin:
         if state is None:
             raise KeyError(tid)
         result: dict[str, Any] = {"ok": True, "id": tid}
+        # 必须先关闭 PTY，释放 Windows 文件句柄，再清理 Worktree 目录
+        terminal_manager.close(tid)
         if state.worktree_path and cleanup_worktree:
             try:
                 root = Path(state.repo_root or self.settings.workdir)  # type: ignore[attr-defined]
                 result["worktree"] = worktree.remove_worktree(root, Path(state.worktree_path))
             except Exception as exc:
+                result["ok"] = False
                 result["worktree_error"] = str(exc)
-        terminal_manager.close(tid)
+                # 仍移除会话元数据，但如实报告清理失败（绝不静默假成功）
         with self._lock:  # type: ignore[attr-defined]
             self.threads.pop(tid, None)  # type: ignore[attr-defined]
         self._persist_threads()  # type: ignore[attr-defined]

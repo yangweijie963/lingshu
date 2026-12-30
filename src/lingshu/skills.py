@@ -124,6 +124,30 @@ def discover_skills(workdir: Path | None = None) -> list[SkillInfo]:
     found.extend(_scan_dir(work / ".lingshu" / "skills", "project"))
     found.extend(_scan_dir(work / ".codex" / "skills", "codex-project"))
 
+    # 已启用插件目录内的 skills/ 动态加载（停用/卸载后立即消失，无需复制）
+    try:
+        from lingshu import plugins as _plugins
+
+        for _plugin_id, skill_dir in _plugins.list_enabled_plugin_skill_roots():
+            skill_md = skill_dir / "SKILL.md"
+            if not skill_md.is_file():
+                continue
+            try:
+                name, desc, body = _parse_skill_md(skill_md)
+            except OSError:
+                continue
+            found.append(
+                SkillInfo(
+                    name=name,
+                    description=desc,
+                    path=skill_md,
+                    source="plugin",
+                    body=body,
+                )
+            )
+    except Exception:
+        pass
+
     agents = work / "AGENTS.md"
     if agents.is_file():
         try:
@@ -140,7 +164,7 @@ def discover_skills(workdir: Path | None = None) -> list[SkillInfo]:
         except OSError:
             pass
 
-    # 去重：同名优先 user/project lingshu 源
+    # 去重：同名优先 user/project lingshu 源；plugin 次之
     priority = {"user": 0, "project": 1, "plugin": 2, "codex-user": 3, "codex-project": 4, "agents_md": 5}
     by_name: dict[str, SkillInfo] = {}
     for skill in found:

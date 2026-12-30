@@ -32,6 +32,16 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text or "")
 
 
+def normalize_windows_terminal_input(data: bytes) -> bytes:
+    """ConPTY / Windows 终端把 Enter 视为 CR；把裸 LF 规范成 CR，保留已有 CRLF/CR。"""
+    if not data or sys.platform != "win32":
+        return data
+    # 先统一 CRLF → CR，再把剩余 LF → CR
+    text = data.decode("utf-8", errors="replace")
+    text = text.replace("\r\n", "\r").replace("\n", "\r")
+    return text.encode("utf-8", errors="replace")
+
+
 def detect_shells() -> list[dict[str, str]]:
     """探测本机可用 shell（Windows 重点探测 PowerShell / cmd / Git Bash / WSL）。"""
     found: list[dict[str, str]] = []
@@ -64,7 +74,6 @@ def resolve_shell(preferred: str | None = None) -> tuple[str, list[str]]:
         for item in shells:
             if item["id"] == preferred or item["path"].lower() == preferred.lower():
                 return _shell_argv(item["id"], item["path"])
-        # 允许直接给可执行路径
         if Path(preferred).exists() or shutil.which(preferred):
             path = preferred if Path(preferred).exists() else shutil.which(preferred) or preferred
             return path, [path]
@@ -79,13 +88,14 @@ def resolve_shell(preferred: str | None = None) -> tuple[str, list[str]]:
 
 def _shell_argv(shell_id: str, path: str) -> tuple[str, list[str]]:
     if shell_id == "gitbash":
-        # 交互式登录 shell，无额外窗口
         return path, [path, "--login", "-i"]
     if shell_id == "wsl":
         return path, [path]
     if shell_id == "powershell":
-        return path, [path, "-NoLogo", "-NoExit"]
+        # -NoLogo 减少噪声；-NoExit 保持会话；-ExecutionPolicy Bypass 避免策略卡死
+        return path, [path, "-NoLogo", "-NoExit", "-ExecutionPolicy", "Bypass"]
     if shell_id == "cmd":
+        # /K 保持交互；/Q 关闭 echo 干扰较少，但保留默认提示符更直观
         return path, [path]
     return path, [path]
 
@@ -95,7 +105,6 @@ def _which_win(names: list[str]) -> str | None:
         p = shutil.which(name)
         if p:
             return p
-        # 常见绝对路径兜底
         for base in (
             os.environ.get("SystemRoot", r"C:\Windows"),
             os.environ.get("WINDIR", r"C:\Windows"),
@@ -162,6 +171,8 @@ class PtySession:
         raw = data.encode("utf-8", errors="replace") if isinstance(data, str) else data
         if not raw or not self.alive or self._impl is None:
             return
+        if sys.platform == "win32":
+            raw = normalize_windows_terminal_input(raw)
         self._impl.write(raw)
 
     def resize(self, cols: int, rows: int) -> None:
@@ -192,6 +203,9 @@ class PtySession:
                 impl.close()
             except Exception:
                 pass
+        # Windows：给 ConPTY/句柄释放一点时间，避免随后删目录失败
+        if sys.platform == "win32":
+            time.sleep(0.15)
 
 
 class _UnixPty:
@@ -211,7 +225,6 @@ class _UnixPty:
             os.environ.setdefault("TERM", "xterm-256color")
             os.execvp(argv[0], argv)
             os._exit(127)
-        # 父进程
         try:
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         except OSError:
@@ -228,7 +241,6 @@ class _UnixPty:
             try:
                 r, _, _ = select.select([self.fd], [], [], 0.25)
                 if not r:
-                    # 子进程是否退出
                     pid, _status = os.waitpid(self.pid, os.WNOHANG)
                     if pid != 0:
                         self._alive = False
@@ -272,64 +284,179 @@ class _UnixPty:
 
 
 class _WinConPty:
-    """Windows ConPTY via pywinpty（无黑框）。"""
+    """Windows ConPTY via pywinpty（无黑框）。
+
+    优先使用底层 ``winpty.PTY`` 非阻塞读；失败时回退 ``PtyProcess``。
+    所有写入在上层已规范为 CR。
+    """
 
     def __init__(self, argv: list[str], cwd: Path, cols: int, rows: int, on_data: Callable[[bytes], None]) -> None:
-        try:
-            from winpty import PtyProcess  # type: ignore
-        except ImportError as exc:  # pragma: no cover
-            raise RuntimeError("Windows 终端需要 pywinpty（pip install pywinpty）") from exc
-
-        # PtyProcess.spawn 使用 ConPTY，不会弹黑色控制台窗口
-        cmd = subprocess_list_to_cmdline(argv)
-        self._proc = PtyProcess.spawn(
-            cmd,
-            cwd=str(cwd),
-            dimensions=(rows, cols),
-            env=_sanitized_env(),
-        )
         self._on_data = on_data
         self._alive = True
+        self._backend = ""
+        self._pty = None
+        self._proc = None
+        env = _sanitized_env()
+        cmdline = subprocess_list_to_cmdline(argv)
+        cwd_s = str(cwd)
+        last_err: Exception | None = None
+
+        # 1) 底层 PTY（非阻塞读更适合 GUI / pythonw）
+        try:
+            from winpty import PTY  # type: ignore
+
+            pty = PTY(cols, rows)
+            # pywinpty: spawn(cmdline, cwd=...)；部分版本签名为位置参数
+            try:
+                spawned = pty.spawn(cmdline, cwd=cwd_s, env=env)
+            except TypeError:
+                try:
+                    spawned = pty.spawn(cmdline, cwd=cwd_s)
+                except TypeError:
+                    spawned = pty.spawn(cmdline)
+            if spawned is False:
+                raise RuntimeError("winpty.PTY.spawn 返回 False")
+            self._pty = pty
+            self._backend = "pty"
+        except Exception as exc:  # pragma: no cover - Windows only
+            last_err = exc
+            self._pty = None
+
+        # 2) PtyProcess 回退
+        if self._pty is None:
+            try:
+                from winpty import PtyProcess  # type: ignore
+
+                try:
+                    self._proc = PtyProcess.spawn(
+                        cmdline,
+                        cwd=cwd_s,
+                        dimensions=(rows, cols),
+                        env=env,
+                    )
+                except TypeError:
+                    self._proc = PtyProcess.spawn(cmdline, cwd=cwd_s, dimensions=(rows, cols))
+                self._backend = "ptyprocess"
+            except Exception as exc:  # pragma: no cover
+                last_err = exc
+                raise RuntimeError(
+                    "Windows 终端需要可用的 pywinpty/ConPTY："
+                    f"{type(last_err).__name__}: {last_err}"
+                ) from last_err
+
         self._thread = threading.Thread(target=self._loop, name="lingshu-pty-win", daemon=True)
         self._thread.start()
+        # 给 shell 一点时间吐出初始提示符
+        time.sleep(0.05)
 
     def _loop(self) -> None:
+        idle = 0
         while self._alive:
             try:
+                if self._backend == "pty" and self._pty is not None:
+                    if hasattr(self._pty, "isalive") and not self._pty.isalive():
+                        # 再尝试读尽残余
+                        try:
+                            leftover = self._read_pty(blocking=False)
+                            if leftover:
+                                self._emit(leftover)
+                        except Exception:
+                            pass
+                        self._alive = False
+                        break
+                    data = self._read_pty(blocking=False)
+                    if data:
+                        idle = 0
+                        self._emit(data)
+                    else:
+                        idle += 1
+                        time.sleep(0.02 if idle < 50 else 0.05)
+                    continue
+
+                # PtyProcess 路径
+                assert self._proc is not None
                 if not self._proc.isalive():
                     self._alive = False
                     break
-                data = self._proc.read(8192)
+                try:
+                    data = self._proc.read(4096)
+                except EOFError:
+                    self._alive = False
+                    break
                 if not data:
-                    time.sleep(0.02)
+                    idle += 1
+                    time.sleep(0.02 if idle < 50 else 0.05)
                     continue
-                raw = data.encode("utf-8", errors="replace") if isinstance(data, str) else data
-                self._on_data(raw)
+                idle = 0
+                self._emit(data)
             except EOFError:
                 self._alive = False
                 break
             except Exception:
+                # 短暂异常不立刻杀死会话（ConPTY 偶发）
                 time.sleep(0.05)
+
+    def _read_pty(self, *, blocking: bool = False) -> str | bytes:
+        assert self._pty is not None
+        try:
+            return self._pty.read(blocking=blocking)  # type: ignore[call-arg]
+        except TypeError:
+            try:
+                return self._pty.read(4096, blocking=blocking)  # type: ignore[call-arg]
+            except TypeError:
+                return self._pty.read()  # type: ignore[call-arg]
+
+    def _emit(self, data: str | bytes) -> None:
+        if not data:
+            return
+        raw = data.encode("utf-8", errors="replace") if isinstance(data, str) else bytes(data)
+        if raw:
+            self._on_data(raw)
 
     def write(self, data: bytes) -> None:
         try:
             text = data.decode("utf-8", errors="replace")
-            self._proc.write(text)
+            if self._backend == "pty" and self._pty is not None:
+                # 底层 PTY.write 接受 str
+                self._pty.write(text)
+            elif self._proc is not None:
+                self._proc.write(text)
         except Exception:
             pass
 
     def resize(self, cols: int, rows: int) -> None:
         try:
-            self._proc.setwinsize(rows, cols)
+            if self._backend == "pty" and self._pty is not None and hasattr(self._pty, "set_size"):
+                self._pty.set_size(cols, rows)
+            elif self._proc is not None:
+                self._proc.setwinsize(rows, cols)
         except Exception:
             pass
 
     def close(self) -> None:
         self._alive = False
         try:
-            self._proc.terminate(force=True)
-        except Exception:
-            pass
+            if self._proc is not None:
+                try:
+                    self._proc.terminate(force=True)
+                except Exception:
+                    pass
+            if self._pty is not None:
+                # 尽量发送 Ctrl+C / exit；再丢弃引用让 GC/析构关句柄
+                try:
+                    self._pty.write("\x03")
+                except Exception:
+                    pass
+                try:
+                    if hasattr(self._pty, "cancel"):
+                        self._pty.cancel()
+                except Exception:
+                    pass
+        finally:
+            self._proc = None
+            self._pty = None
+            if sys.platform == "win32":
+                time.sleep(0.2)
 
 
 def subprocess_list_to_cmdline(argv: list[str]) -> str:
@@ -342,7 +469,7 @@ def subprocess_list_to_cmdline(argv: list[str]) -> str:
             parts.append('""')
             continue
         if any(c in arg for c in ' \t"'):
-            escaped = arg.replace('"', '\\"')
+            escaped = arg.replace('\\', '\\\\').replace('"', '\\"')
             parts.append(f'"{escaped}"')
         else:
             parts.append(arg)
@@ -358,6 +485,12 @@ def _sanitized_env() -> dict[str, str]:
     }
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env.setdefault("TERM", "xterm-256color")
+    env.setdefault("COLORTERM", "truecolor")
+    # 避免 Python REPL 块缓冲导致“无输出”
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    # ConPTY 下关闭一些会干扰的虚拟终端探测
+    env.pop("TERM_PROGRAM", None)
     return env
 
 

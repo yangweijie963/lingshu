@@ -54,7 +54,9 @@ def test_mcp_config_redaction(tmp_path: Path, monkeypatch):
     assert "demo" in cfg["servers"]
     ui = redact_mcp_config_for_ui(cfg["servers"])
     assert ui["demo"]["env"]["TOKEN"] == "***"
-    assert ui["demo"]["headers"]["Authorization"] == "***"
+    assert ui["demo"]["headers"]["Authorization"] == "****mnop"
+    assert "abcdefghijklmnop" not in json.dumps(ui)
+    assert ui["demo"]["has_bearer_token"] is True
 
 
 def test_read_terminal_tool_without_session(tmp_path: Path):

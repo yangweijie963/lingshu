@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import re
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -12,48 +15,83 @@ from lingshu.procutil import windows_no_window_kwargs
 from lingshu.textcodec import decode_text
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
+_log = logging.getLogger("lingshu.worktree")
 
 
-def is_git_repo(path: Path) -> bool:
+def normalize_fs_path(path: Path | str) -> Path:
+    """规范化路径：expanduser / resolve / Windows normcase，便于跨盘符大小写比较。"""
+    p = Path(path).expanduser()
     try:
-        completed = subprocess.run(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            cwd=str(path),
-            capture_output=True,
-            timeout=20,
-            **windows_no_window_kwargs(),
-        )
+        p = p.resolve()
+    except OSError:
+        p = p.absolute()
+    # normcase 只影响比较；返回 Path 时保持 resolve 后的真实路径
+    return p
+
+
+def paths_equal(a: Path | str, b: Path | str) -> bool:
+    try:
+        left = os.path.normcase(str(normalize_fs_path(a)))
+        right = os.path.normcase(str(normalize_fs_path(b)))
+        return left == right
+    except OSError:
+        return False
+
+
+def is_under_directory(child: Path | str, parent: Path | str) -> bool:
+    try:
+        c = Path(os.path.normcase(str(normalize_fs_path(child))))
+        p = Path(os.path.normcase(str(normalize_fs_path(parent))))
+        return c == p or p in c.parents
+    except OSError:
+        return False
+
+
+def _git(args: list[str], *, cwd: Path | str | None = None, timeout: float = 60, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+    cmd = ["git", *args]
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "timeout": timeout,
+        **windows_no_window_kwargs(),
+    }
+    if cwd is not None:
+        kwargs["cwd"] = str(normalize_fs_path(cwd))
+    if env is not None:
+        kwargs["env"] = env
+    return subprocess.run(cmd, **kwargs)
+
+
+def is_git_repo(path: Path | str) -> bool:
+    p = normalize_fs_path(path)
+    if not p.exists():
+        return False
+    try:
+        # 优先 git -C，避免 Windows 上 cwd 编码/大小写问题
+        completed = _git(["-C", str(p), "rev-parse", "--is-inside-work-tree"], timeout=20)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return False
-    return completed.returncode == 0 and b"true" in (completed.stdout or b"").lower()
+    out = decode_text(completed.stdout or b"").strip().lower()
+    return completed.returncode == 0 and out.startswith("true")
 
 
-def git_toplevel(path: Path) -> Path | None:
+def git_toplevel(path: Path | str) -> Path | None:
+    p = normalize_fs_path(path)
+    if not p.exists():
+        return None
     try:
-        completed = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            cwd=str(path),
-            capture_output=True,
-            timeout=20,
-            **windows_no_window_kwargs(),
-        )
+        completed = _git(["-C", str(p), "rev-parse", "--show-toplevel"], timeout=20)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return None
     out = decode_text(completed.stdout or b"").strip()
     if completed.returncode != 0 or not out:
         return None
-    return Path(out).resolve()
+    return normalize_fs_path(out)
 
 
-def current_branch(path: Path) -> str:
+def current_branch(path: Path | str) -> str:
+    p = normalize_fs_path(path)
     try:
-        completed = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-            cwd=str(path),
-            capture_output=True,
-            timeout=20,
-            **windows_no_window_kwargs(),
-        )
+        completed = _git(["-C", str(p), "rev-parse", "--abbrev-ref", "HEAD"], timeout=20)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return "HEAD"
     out = decode_text(completed.stdout or b"").strip()
@@ -61,13 +99,13 @@ def current_branch(path: Path) -> str:
 
 
 def repo_slug(repo_root: Path) -> str:
-    name = repo_root.name or "repo"
+    name = normalize_fs_path(repo_root).name or "repo"
     slug = _SLUG_RE.sub("-", name).strip("-._") or "repo"
     return slug[:80]
 
 
 def worktrees_root() -> Path:
-    return Path.home() / ".lingshu" / "worktrees"
+    return normalize_fs_path(Path.home() / ".lingshu" / "worktrees")
 
 
 def managed_worktree_path(repo_root: Path, thread_short_id: str) -> Path:
@@ -82,7 +120,7 @@ def create_worktree(
     run_setup: bool = True,
 ) -> dict[str, Any]:
     """在 ~/.lingshu/worktrees/<repo>/<thread-id> 创建独立分支与检出。"""
-    root = git_toplevel(repo_root) or Path(repo_root).resolve()
+    root = git_toplevel(repo_root) or normalize_fs_path(repo_root)
     if not is_git_repo(root):
         raise ValueError("当前目录不是 Git 仓库，无法创建 Worktree")
     short = (thread_short_id or uuid.uuid4().hex[:8]).strip()[:16]
@@ -92,15 +130,7 @@ def create_worktree(
     path.parent.mkdir(parents=True, exist_ok=True)
     base = (base_branch or current_branch(root) or "HEAD").strip()
     branch = f"lingshu/{short}"
-    # git worktree add -b <branch> <path> <start-point>
-    cmd = ["git", "worktree", "add", "-b", branch, str(path), base]
-    completed = subprocess.run(
-        cmd,
-        cwd=str(root),
-        capture_output=True,
-        timeout=120,
-        **windows_no_window_kwargs(),
-    )
+    completed = _git(["worktree", "add", "-b", branch, str(path), base], cwd=root, timeout=120)
     if completed.returncode != 0:
         err = (decode_text(completed.stderr or b"") or decode_text(completed.stdout or b"")).strip()
         raise RuntimeError(err or "git worktree add 失败")
@@ -111,7 +141,7 @@ def create_worktree(
 
     return {
         "ok": True,
-        "path": str(path),
+        "path": str(normalize_fs_path(path)),
         "branch": branch,
         "base_branch": base,
         "repo_root": str(root),
@@ -158,29 +188,49 @@ def _has(name: str) -> bool:
     return which(name) is not None
 
 
-def remove_worktree(repo_root: Path, worktree_path: Path, *, force: bool = True) -> dict[str, Any]:
-    root = git_toplevel(repo_root) or Path(repo_root).resolve()
-    path = Path(worktree_path).resolve()
-    cmd = ["git", "worktree", "remove", str(path)]
-    if force:
-        cmd.append("--force")
-    completed = subprocess.run(
-        cmd,
-        cwd=str(root),
-        capture_output=True,
-        timeout=120,
-        **windows_no_window_kwargs(),
-    )
-    err = (decode_text(completed.stderr or b"") or decode_text(completed.stdout or b"")).strip()
-    if completed.returncode != 0:
-        # 目录可能已不在 worktree 列表：尝试直接删除托管目录
-        if path.exists() and str(path).startswith(str(worktrees_root())):
+def remove_worktree(repo_root: Path, worktree_path: Path, *, force: bool = True, retries: int = 5) -> dict[str, Any]:
+    root = git_toplevel(repo_root) or normalize_fs_path(repo_root)
+    path = normalize_fs_path(worktree_path)
+    last_err = ""
+    for attempt in range(max(1, retries)):
+        cmd = ["worktree", "remove", str(path)]
+        if force:
+            cmd.append("--force")
+        completed = _git(cmd, cwd=root, timeout=120)
+        if completed.returncode == 0:
+            _git(["worktree", "prune"], cwd=root, timeout=60)
+            if path.exists() and is_under_directory(path, worktrees_root()):
+                import shutil
+
+                shutil.rmtree(path, ignore_errors=True)
+            return {"ok": True, "removed": str(path), "attempts": attempt + 1}
+
+        last_err = (decode_text(completed.stderr or b"") or decode_text(completed.stdout or b"")).strip()
+        _log.warning("git worktree remove failed (attempt %s): %s", attempt + 1, last_err)
+        # Windows 文件锁：短暂退避后重试
+        time.sleep(0.25 * (attempt + 1))
+        if path.exists() and is_under_directory(path, worktrees_root()):
             import shutil
 
-            shutil.rmtree(path, ignore_errors=True)
-            return {"ok": True, "removed": str(path), "warning": err}
-        raise RuntimeError(err or "git worktree remove 失败")
-    return {"ok": True, "removed": str(path)}
+            try:
+                shutil.rmtree(path)
+                _git(["worktree", "prune"], cwd=root, timeout=60)
+                if not path.exists():
+                    return {
+                        "ok": True,
+                        "removed": str(path),
+                        "attempts": attempt + 1,
+                        "warning": last_err or "force-deleted managed directory",
+                    }
+            except OSError as exc:
+                last_err = f"{last_err}; rmtree: {exc}".strip("; ")
+
+    _git(["worktree", "prune"], cwd=root, timeout=60)
+    if path.exists():
+        raise RuntimeError(
+            f"清理 Worktree 失败（可能仍有进程占用）：{path}\n{last_err or 'git worktree remove 失败'}"
+        )
+    return {"ok": True, "removed": str(path), "warning": last_err}
 
 
 def handoff_to_local(
@@ -190,47 +240,41 @@ def handoff_to_local(
     strategy: str = "merge",
 ) -> dict[str, Any]:
     """将 Worktree 分支改动安全应用到主本地仓库。冲突时返回清晰错误，绝不静默覆盖。"""
-    root = git_toplevel(repo_root) or Path(repo_root).resolve()
-    wt = Path(worktree_path).resolve()
+    root = git_toplevel(repo_root) or normalize_fs_path(repo_root)
+    wt = normalize_fs_path(worktree_path)
+
+    if not wt.exists():
+        raise ValueError(f"Worktree 路径不存在：{wt}")
     if not is_git_repo(wt):
-        raise ValueError("Worktree 路径无效")
+        # 二次尝试：不 resolve 的原始路径（Windows 盘符/junction）
+        alt = Path(worktree_path).expanduser()
+        if alt.exists() and is_git_repo(alt):
+            wt = normalize_fs_path(alt)
+        else:
+            raise ValueError(f"Worktree 路径无效（不是 Git 工作树）：{wt}")
+
     branch = current_branch(wt)
-    # 确保 worktree 工作区干净或至少已提交？允许未提交：先提示 status
-    status = subprocess.run(
-        ["git", "status", "--porcelain"],
-        cwd=str(wt),
-        capture_output=True,
-        timeout=30,
-        **windows_no_window_kwargs(),
-    )
+    if not branch or branch == "HEAD":
+        raise RuntimeError("无法解析 Worktree 分支名，拒绝移交")
+
+    status = _git(["status", "--porcelain"], cwd=wt, timeout=30)
     dirty = bool(decode_text(status.stdout or b"").strip())
     if dirty:
-        # 自动在 worktree 提交暂存改动到临时提交，便于 merge
-        subprocess.run(
-            ["git", "add", "-A"],
-            cwd=str(wt),
-            capture_output=True,
-            timeout=60,
-            **windows_no_window_kwargs(),
-        )
-        commit = subprocess.run(
-            ["git", "commit", "-m", f"lingshu worktree handoff {branch}"],
-            cwd=str(wt),
-            capture_output=True,
-            timeout=60,
-            **windows_no_window_kwargs(),
-        )
+        _git(["add", "-A"], cwd=wt, timeout=60)
+        commit = _git(["commit", "-m", f"lingshu worktree handoff {branch}"], cwd=wt, timeout=60)
         if commit.returncode != 0 and "nothing to commit" not in decode_text(commit.stdout or b"").lower():
-            # 可能无用户配置；用环境变量允许本地 commit
-            env = {**__import__("os").environ, "GIT_AUTHOR_NAME": "Lingshu", "GIT_AUTHOR_EMAIL": "lingshu@local",
-                   "GIT_COMMITTER_NAME": "Lingshu", "GIT_COMMITTER_EMAIL": "lingshu@local"}
-            commit = subprocess.run(
-                ["git", "commit", "-m", f"lingshu worktree handoff {branch}", "--allow-empty-message", "-m", f"lingshu worktree handoff {branch}"],
-                cwd=str(wt),
-                capture_output=True,
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Lingshu",
+                "GIT_AUTHOR_EMAIL": "lingshu@local",
+                "GIT_COMMITTER_NAME": "Lingshu",
+                "GIT_COMMITTER_EMAIL": "lingshu@local",
+            }
+            commit = _git(
+                ["commit", "-m", f"lingshu worktree handoff {branch}"],
+                cwd=wt,
                 timeout=60,
                 env=env,
-                **windows_no_window_kwargs(),
             )
             if commit.returncode != 0:
                 raise RuntimeError(
@@ -238,14 +282,7 @@ def handoff_to_local(
                     + decode_text(commit.stderr or b"")[:500]
                 )
 
-    # 主仓库：检查是否干净
-    main_status = subprocess.run(
-        ["git", "status", "--porcelain"],
-        cwd=str(root),
-        capture_output=True,
-        timeout=30,
-        **windows_no_window_kwargs(),
-    )
+    main_status = _git(["status", "--porcelain"], cwd=root, timeout=30)
     if decode_text(main_status.stdout or b"").strip():
         raise RuntimeError(
             "主本地仓库工作区不干净，拒绝静默覆盖。请先提交或暂存本地改动后再「移交到本地」。"
@@ -255,41 +292,20 @@ def handoff_to_local(
         strategy = "merge"
 
     if strategy == "merge":
-        completed = subprocess.run(
-            ["git", "merge", "--no-ff", branch, "-m", f"Merge worktree {branch} via Lingshu"],
-            cwd=str(root),
-            capture_output=True,
+        completed = _git(
+            ["merge", "--no-ff", branch, "-m", f"Merge worktree {branch} via Lingshu"],
+            cwd=root,
             timeout=120,
-            **windows_no_window_kwargs(),
         )
     else:
-        completed = subprocess.run(
-            ["git", "cherry-pick", branch],
-            cwd=str(root),
-            capture_output=True,
-            timeout=120,
-            **windows_no_window_kwargs(),
-        )
+        completed = _git(["cherry-pick", branch], cwd=root, timeout=120)
 
     out = decode_text(completed.stdout or b"") + decode_text(completed.stderr or b"")
     if completed.returncode != 0:
-        # 中止冲突合并，保持主仓可工作
         if strategy == "merge":
-            subprocess.run(
-                ["git", "merge", "--abort"],
-                cwd=str(root),
-                capture_output=True,
-                timeout=30,
-                **windows_no_window_kwargs(),
-            )
+            _git(["merge", "--abort"], cwd=root, timeout=30)
         else:
-            subprocess.run(
-                ["git", "cherry-pick", "--abort"],
-                cwd=str(root),
-                capture_output=True,
-                timeout=30,
-                **windows_no_window_kwargs(),
-            )
+            _git(["cherry-pick", "--abort"], cwd=root, timeout=30)
         raise RuntimeError(
             "移交到本地时发生冲突，已中止合并，未覆盖本地文件。\n" + out.strip()[:2000]
         )
@@ -299,18 +315,15 @@ def handoff_to_local(
         "strategy": strategy,
         "output": out.strip()[:4000],
         "repo_root": str(root),
+        "worktree_path": str(wt),
     }
 
 
 def list_worktree_changes(worktree_path: Path) -> dict[str, Any]:
-    wt = Path(worktree_path).resolve()
-    completed = subprocess.run(
-        ["git", "status", "--short", "--branch"],
-        cwd=str(wt),
-        capture_output=True,
-        timeout=30,
-        **windows_no_window_kwargs(),
-    )
+    wt = normalize_fs_path(worktree_path)
+    if not wt.exists():
+        raise RuntimeError(f"Worktree 路径不存在：{wt}")
+    completed = _git(["status", "--short", "--branch"], cwd=wt, timeout=30)
     out = decode_text(completed.stdout or b"")
     if completed.returncode != 0:
         raise RuntimeError(decode_text(completed.stderr or b"") or "git status 失败")
