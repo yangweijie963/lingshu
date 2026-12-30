@@ -29,6 +29,9 @@ from lingshu.redact import redact_text
 from lingshu.workspace_diff import collect_workspace_diff
 from lingshu.workspace_git import collect_scoped_diff, git_mutate
 from lingshu.workspace_fs import list_workspace, read_workspace_file, resolve_under
+from lingshu.hub_phase2a import Phase2AMixin, apply_loaded_fields, enrich_thread_summary, persist_fields
+from lingshu.skills import extract_skill_mentions, skills_context_block
+from lingshu.terminal_pty import terminal_manager
 
 
 PAIR_FREE_ATTEMPTS = 5
@@ -161,6 +164,12 @@ class ThreadState:
     sidechat_seq: int = 0
     sidechat_waiters: list[threading.Event] = field(default_factory=list)
     sidechat_busy: bool = False
+    # Phase 2A
+    plan_mode: bool = False
+    worktree_path: str = ""
+    worktree_branch: str = ""
+    workdir: str = ""
+    repo_root: str = ""
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
@@ -178,7 +187,7 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
         pass
 
 
-class LingshuHub:
+class LingshuHub(Phase2AMixin):
     def __init__(
         self,
         settings: Settings,
@@ -209,10 +218,13 @@ class LingshuHub:
         self.approval_mode = "ask"
         self.reasoning_effort = "medium"
         self.ui_theme = "light"
+        self.default_terminal = ""
         self._load_ui_prefs()
         # 恢复上次工作目录（写入 ui_prefs，避免误用全局 projects.json 干扰测试）
         if self._ui_workdir and Path(self._ui_workdir).is_dir():
             self.settings.workdir = Path(self._ui_workdir).expanduser().resolve()
+        if self.default_terminal:
+            terminal_manager.default_shell = self.default_terminal
         # 启动时的工作目录作为手机端可切换范围的根（桌面可放宽）
         self.workdir_root = Path(settings.workdir).expanduser().resolve()
         self._load_threads()
@@ -285,6 +297,7 @@ class LingshuHub:
             "approval_mode_help": APPROVAL_MODE_HELP.get(self.approval_mode, ""),
             "reasoning_effort": self.reasoning_effort,
             "theme": self.ui_theme,
+            "default_terminal": self.default_terminal or "",
         }
 
     def connection_info(self, *, port: int, bind_host: str = "0.0.0.0") -> dict[str, Any]:
@@ -433,17 +446,7 @@ class LingshuHub:
             reason=extra.get("reason"),
         )
 
-    def create_thread(self, title: str = "") -> dict[str, Any]:
-        tid = uuid.uuid4().hex[:12]
-        state = ThreadState(
-            id=tid,
-            title=(title or "新会话").strip() or "新会话",
-            created_at=time.time(),
-        )
-        with self._lock:
-            self.threads[tid] = state
-        self._persist_threads()
-        return self._thread_summary(state)
+    # create_thread 由 Phase2AMixin 提供（支持 local/worktree）
 
     def get_thread(self, tid: str) -> dict[str, Any] | None:
         state = self._get(tid)
@@ -524,14 +527,31 @@ class LingshuHub:
             "mock": self.mock,
         }
 
-    def workspace_diff(self, scope: str = "all") -> dict[str, Any]:
+    def workspace_diff(self, scope: str = "all", *, thread_id: str | None = None) -> dict[str, Any]:
         """电脑端/手机端共用：工作区按文件的改动 diff（含未跟踪）。"""
+        wd = self.settings.workdir
+        if thread_id:
+            state = self._get(thread_id)
+            if state is not None:
+                wd = self._workdir_for(state)
         if scope in {None, "", "all"}:
-            return collect_workspace_diff(self.settings.workdir)
-        return collect_scoped_diff(self.settings.workdir, scope=str(scope))
+            return collect_workspace_diff(wd)
+        return collect_scoped_diff(wd, scope=str(scope))
 
-    def workspace_git(self, *, action: str, paths: list[str] | None = None, hunk: str | None = None) -> dict[str, Any]:
-        return git_mutate(self.settings.workdir, action=action, paths=list(paths or []), hunk=hunk)
+    def workspace_git(
+        self,
+        *,
+        action: str,
+        paths: list[str] | None = None,
+        hunk: str | None = None,
+        thread_id: str | None = None,
+    ) -> dict[str, Any]:
+        wd = self.settings.workdir
+        if thread_id:
+            state = self._get(thread_id)
+            if state is not None:
+                wd = self._workdir_for(state)
+        return git_mutate(wd, action=action, paths=list(paths or []), hunk=hunk)
 
     def list_projects(self) -> dict[str, Any]:
         return {"projects": self.projects.list(current=Path(self.settings.workdir))}
@@ -540,14 +560,26 @@ class LingshuHub:
         projects = self.projects.touch(workdir)
         return {"projects": projects}
 
-    def list_workspace_files(self, *, path: str = "", q: str = "") -> dict[str, Any]:
-        return list_workspace(self.settings.workdir, path=path, q=q)
+    def list_workspace_files(
+        self, *, path: str = "", q: str = "", thread_id: str | None = None
+    ) -> dict[str, Any]:
+        wd = self.settings.workdir
+        if thread_id:
+            state = self._get(thread_id)
+            if state is not None:
+                wd = self._workdir_for(state)
+        return list_workspace(wd, path=path, q=q)
 
-    def read_workspace_file(self, path: str) -> dict[str, Any]:
-        return read_workspace_file(self.settings.workdir, path)
+    def read_workspace_file(self, path: str, *, thread_id: str | None = None) -> dict[str, Any]:
+        wd = self.settings.workdir
+        if thread_id:
+            state = self._get(thread_id)
+            if state is not None:
+                wd = self._workdir_for(state)
+        return read_workspace_file(wd, path)
 
-    def run_terminal(self, command: str) -> dict[str, Any]:
-        """桌面终端：复用 shell 安全检查；用户显式输入的命令自动批准需确认项。"""
+    def run_terminal(self, command: str, *, thread_id: str | None = None) -> dict[str, Any]:
+        """兼容旧单行终端；新 UI 请用 PTY 接口。仍保留无窗口 shell 执行。"""
         from lingshu.safety import inspect_shell
         from lingshu.tools.shell import _host_runner
 
@@ -557,13 +589,18 @@ class LingshuHub:
         decision = inspect_shell(cmd)
         if not decision.allowed:
             raise ValueError(decision.reason)
-        code, stdout, stderr = _host_runner(cmd, Path(self.settings.workdir), 60)
+        wd = Path(self.settings.workdir)
+        if thread_id:
+            state = self._get(thread_id)
+            if state is not None:
+                wd = self._workdir_for(state)
+        code, stdout, stderr = _host_runner(cmd, wd, 60)
         return {
             "command": cmd,
             "exit_code": code,
             "stdout": (stdout or "")[:32_000],
             "stderr": (stderr or "")[:32_000],
-            "cwd": str(self.settings.workdir),
+            "cwd": str(wd),
         }
 
     def post_message(
@@ -575,20 +612,32 @@ class LingshuHub:
         workspace_paths: Any = None,
     ) -> dict[str, Any]:
         text = (text or "").strip()
+        # 斜杠：/plan 开启计划模式；/worktree 在当前仓新建 Worktree 会话（由 UI 主路径处理，此处兜底）
+        if text.lower() in {"/plan", "/plan "} or text.lower().startswith("/plan "):
+            self.set_plan_mode(tid, True)
+            rest = text[5:].strip()
+            if not rest:
+                state = self._get(tid)
+                if state is None:
+                    raise KeyError(tid)
+                self._push(state, "notice", {"text": "已进入计划模式。请描述目标，我将只读规划。"})
+                return self._thread_summary(state)
+            text = rest
         att_ids = normalize_attachment_refs(attachments)
         ws_paths = normalize_workspace_paths(workspace_paths)
+        state = self._get(tid)
+        if state is None:
+            raise KeyError(tid)
+        wd = self._workdir_for(state)
         # 校验工作区路径（越界 → ValueError → 400）
         for rel in ws_paths:
-            path = resolve_under(self.settings.workdir, rel)
+            path = resolve_under(wd, rel)
             if not path.exists():
                 raise ValueError(f"工作区路径不存在：{rel}")
         if not text and not att_ids and not ws_paths:
             raise ValueError("消息不能为空")
         if not self.mock and not self.settings.has_api_key:
             raise ValueError("电脑端尚未配置 API Key")
-        state = self._get(tid)
-        if state is None:
-            raise KeyError(tid)
         title_src = text
         if not title_src and ws_paths:
             title_src = f"@{ws_paths[0]}"
@@ -663,12 +712,21 @@ class LingshuHub:
     ) -> None:
         try:
             agent = self._agent_for(state)
+            wd = self._workdir_for(state)
+            # $skill 显式调用注入
+            mentions = extract_skill_mentions(text)
+            if mentions and agent.messages and agent.messages[0].get("role") == "system":
+                block = skills_context_block(wd, explicit=mentions)
+                if block:
+                    content = str(agent.messages[0].get("content") or "")
+                    agent.messages[0]["content"] = content + "\n\n" + block
             att_ids = list(attachment_ids or [])
             ws_paths = list(workspace_paths or [])
+            result_text = ""
             if att_ids or ws_paths:
                 model_content, att_metas, ws_ok = build_message_content(
                     text,
-                    workdir=Path(self.settings.workdir),
+                    workdir=wd,
                     attachment_ids=att_ids,
                     workspace_paths=ws_paths,
                 )
@@ -677,14 +735,17 @@ class LingshuHub:
                     event_extra["attachments"] = att_metas
                 if ws_ok:
                     event_extra["workspace_paths"] = ws_ok
-                agent.ask(
+                ask_result = agent.ask(
                     text,
                     model_content=model_content,
                     display_text=text,
                     event_extra=event_extra or None,
                 )
+                result_text = ask_result.text if ask_result else ""
             else:
-                agent.ask(text)
+                ask_result = agent.ask(text)
+                result_text = ask_result.text if ask_result else ""
+            self.maybe_emit_plan_actions(state, result_text)
             with state.lock:
                 prev_status = state.status
                 state.status = "idle"
@@ -770,6 +831,9 @@ class LingshuHub:
         workdir = str(data.get("workdir") or "").strip()
         if workdir:
             self._ui_workdir = workdir
+        term = str(data.get("default_terminal") or "").strip()
+        if term:
+            self.default_terminal = term
 
     def _persist_ui_prefs(self) -> None:
         try:
@@ -778,6 +842,7 @@ class LingshuHub:
                 {
                     "theme": self.ui_theme,
                     "workdir": self._ui_workdir or str(self.settings.workdir),
+                    "default_terminal": self.default_terminal or "",
                 },
             )
         except OSError:
@@ -882,8 +947,20 @@ class LingshuHub:
             def should_cancel() -> bool:
                 return state.cancel.is_set()
 
+            # 为会话构造带正确 workdir 的 settings 视图
+            wd = self._workdir_for(state)
+            settings = Settings(
+                api_key=self.settings.api_key,
+                base_url=self.settings.base_url,
+                model=self.settings.model,
+                workdir=wd,
+                confirm_shell=self.settings.confirm_shell,
+                save_sessions=self.settings.save_sessions,
+                max_iterations=self.settings.max_iterations,
+                config_path=self.settings.config_path,
+            )
             state.agent = Agent(
-                self.settings,
+                settings,
                 llm,
                 confirm=confirm,
                 auto_approve=self.approval_mode == "full",
@@ -897,7 +974,7 @@ class LingshuHub:
                 if restored and restored[0].get("role") == "system":
                     restored[0] = {
                         "role": "system",
-                        "content": SYSTEM_PROMPT.format(workdir=str(self.settings.workdir)),
+                        "content": SYSTEM_PROMPT.format(workdir=str(wd)),
                     }
                     state.agent.messages = restored
                 else:
@@ -908,11 +985,13 @@ class LingshuHub:
                 rebuilt = self._messages_from_events(state)
                 if rebuilt:
                     state.agent.messages = rebuilt
+            self.prepare_agent_phase2a(state)
         else:
             # 复用已有 Agent 时仍绑定当前会话的中断标志与审批模式
             state.agent.should_cancel = lambda: state.cancel.is_set()
             state.agent.ctx.auto_approve = self.approval_mode == "full"
             state.agent.ctx.confirm_writes = self.approval_mode == "ask"
+            self.prepare_agent_phase2a(state)
         return state.agent
 
     def set_auto_approve(self, enabled: bool) -> dict[str, Any]:
@@ -1091,6 +1170,7 @@ class LingshuHub:
                         "sidechat_messages": list(state.sidechat_messages),
                         "sidechat_events": [e.as_dict() for e in state.sidechat_events[-200:]],
                         "sidechat_seq": state.sidechat_seq,
+                        **persist_fields(state),
                     }
                 )
         try:
@@ -1192,6 +1272,7 @@ class LingshuHub:
                 sidechat_events=side_events,
                 sidechat_seq=int(item.get("sidechat_seq") or (side_events[-1].id if side_events else 0)),
             )
+            apply_loaded_fields(state, item)
             loaded[tid] = state
         with self._lock:
             self.threads = loaded
@@ -1199,7 +1280,7 @@ class LingshuHub:
     @staticmethod
     def _thread_summary(state: ThreadState) -> dict[str, Any]:
         # 调用方负责在需要一致性时持有 state.lock；此处不再加锁，避免嵌套死锁。
-        return {
+        summary = {
             "id": state.id,
             "title": state.title,
             "status": state.status,
@@ -1211,6 +1292,7 @@ class LingshuHub:
             "draft": state.draft,
             "queue": [q.as_dict() for q in state.queue],
         }
+        return enrich_thread_summary(state, summary)
 
     def get_sidechat(self, tid: str) -> dict[str, Any] | None:
         state = self._get(tid)

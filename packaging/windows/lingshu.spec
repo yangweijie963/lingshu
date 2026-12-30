@@ -23,6 +23,7 @@ hiddenimports = sorted(
         collect_submodules("lingshu")
         + collect_submodules("webview")
         + collect_submodules("truststore")
+        + collect_submodules("winpty")
         + [
             "clr",
             "pythonnet",
@@ -31,6 +32,8 @@ hiddenimports = sorted(
             "bottle",
             "proxy_tools",
             "truststore",
+            "winpty",
+            "pywinpty",
         ]
     )
 )

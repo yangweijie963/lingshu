@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from lingshu.tools.base import ToolRegistry
-from lingshu.tools import files, shell, search
+from lingshu.tools import files, shell, search, terminal_tool
 
 
 def build_registry() -> ToolRegistry:
@@ -12,4 +12,5 @@ def build_registry() -> ToolRegistry:
     files.register(registry)
     shell.register(registry)
     search.register(registry)
+    terminal_tool.register(registry)
     return registry

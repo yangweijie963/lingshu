@@ -28,6 +28,8 @@ class ToolContext:
     auto_approve: bool = False
     confirm_writes: bool = False
     runner: CommandRunner | None = None
+    plan_mode: bool = False
+    terminal_key: str = ""
 
     def __post_init__(self) -> None:
         # Windows 上 tempfile / 用户 TEMP 常给出 8.3 短路径（如 RUNNER~1）；
@@ -84,6 +86,17 @@ class ToolRegistry:
             args = arguments
         if not isinstance(args, dict):
             return json.dumps({"ok": False, "error": "工具参数必须是对象"}, ensure_ascii=False)
+
+        # 计划模式硬约束：工具调度层拦截（不动 safety.py）
+        if getattr(ctx, "plan_mode", False):
+            from lingshu.plan_mode import PLAN_ALLOWED_TOOLS, plan_block_message
+
+            if name not in PLAN_ALLOWED_TOOLS:
+                return json.dumps(
+                    {"ok": False, "error": plan_block_message(name)},
+                    ensure_ascii=False,
+                )
+
         try:
             result = spec.handler(ctx, args)
         except Exception as exc:

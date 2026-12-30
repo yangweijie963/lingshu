@@ -20,7 +20,8 @@
     { keys: "Ctrl+O", desc: "打开文件夹（添加项目）" },
     { keys: "Ctrl+Shift+G", desc: "代码审查" },
     { keys: "Ctrl+Shift+E", desc: "文件" },
-    { keys: "Ctrl+`", desc: "终端" },
+    { keys: "Ctrl+` / Ctrl+J", desc: "终端" },
+    { keys: "Shift+Tab", desc: "切换计划模式" },
     { keys: "Ctrl+Alt+S", desc: "侧边聊天" },
     { keys: "Ctrl+Alt+U", desc: "活动面板" },
     { keys: "Ctrl+P", desc: "搜索文件" },
@@ -36,6 +37,8 @@
 
   const SLASH_COMMANDS = [
     { cmd: "/new", desc: "新聊天", action: "new-chat" },
+    { cmd: "/plan", desc: "进入计划模式", action: "toggle-plan-mode" },
+    { cmd: "/worktree", desc: "新建 Worktree 会话", action: "new-worktree" },
     { cmd: "/review", desc: "打开代码审查", action: "open-review" },
     { cmd: "/side", desc: "打开侧边聊天", action: "open-sidechat" },
     { cmd: "/model", desc: "聚焦模型选择", action: "focus-model" },
@@ -187,6 +190,13 @@
     filesPath: "",
     termHistory: [],
     termHistIdx: -1,
+    planMode: false,
+    sessionMode: "local",
+    gitInfo: null,
+    xterm: null,
+    xtermFit: null,
+    termEs: null,
+    pluginsTab: "skills",
     navHistory: [],
     navIndex: -1,
     navSilent: false,
@@ -292,6 +302,18 @@
     btnNotify: document.getElementById("btn-notify"),
     btnAddProject: document.getElementById("btn-add-project"),
     btnNavPlugins: document.getElementById("btn-nav-plugins"),
+    btnToggleTerminal: document.getElementById("btn-toggle-terminal"),
+    planModeBadge: document.getElementById("plan-mode-badge"),
+    planModeBar: document.getElementById("plan-mode-bar"),
+    btnExitPlan: document.getElementById("btn-exit-plan"),
+    btnPlanBarExit: document.getElementById("btn-plan-bar-exit"),
+    btnModeLocal: document.getElementById("btn-mode-local"),
+    btnModeWorktree: document.getElementById("btn-mode-worktree"),
+    xtermHost: document.getElementById("xterm-host"),
+    settingDefaultTerminal: document.getElementById("setting-default-terminal"),
+    pluginsSkills: document.getElementById("plugins-skills"),
+    pluginsMcp: document.getElementById("plugins-mcp"),
+    pluginsInstalled: document.getElementById("plugins-installed"),
     btnComposerPlus: document.getElementById("btn-composer-plus"),
     composerPlusWrap: document.getElementById("composer-plus-wrap"),
     composerPlusMenu: document.getElementById("composer-plus-menu"),
@@ -992,6 +1014,14 @@
       appendAssistantMessage(text);
       return;
     }
+    if (kindName === "plan") {
+      appendPlanActions(event.payload || {});
+      return;
+    }
+    if (kindName === "plan_mode") {
+      setPlanModeUi(!!(event.payload && event.payload.enabled));
+      return;
+    }
     if (kindName === "error" || kindName === "interrupted" || kindName === "notice") {
       appendSystemMessage(payloadText(event.payload) || KIND_LABEL[kindName] || kindName);
       return;
@@ -1136,6 +1166,19 @@
     title.className = "thread-title";
     title.textContent = t.title || "会话";
     btn.appendChild(title);
+    if (t.worktree) {
+      const tag = document.createElement("span");
+      tag.className = "thread-wt-tag";
+      tag.textContent = t.worktree_branch ? `WT · ${t.worktree_branch}` : "Worktree";
+      tag.title = t.worktree_path || "";
+      btn.appendChild(tag);
+    }
+    if (t.plan_mode) {
+      const tag = document.createElement("span");
+      tag.className = "thread-wt-tag";
+      tag.textContent = "计划";
+      btn.appendChild(tag);
+    }
     if (t.status === "waiting_approval") {
       const pill = document.createElement("span");
       pill.className = "pill-pending";
@@ -1784,7 +1827,9 @@
         try {
           const scope = state.diffScope || "unstaged";
           const data = await api(
-            `/v1/workspace/diff?scope=${encodeURIComponent(scope)}&_=${Date.now()}`
+            `/v1/workspace/diff?scope=${encodeURIComponent(scope)}&_=${Date.now()}${
+              state.threadId ? `&thread_id=${encodeURIComponent(state.threadId)}` : ""
+            }`
           );
           renderDiffList(data);
         } catch (err) {
@@ -1950,7 +1995,7 @@
   }
 
   function hideAllPages() {
-    for (const id of ["launcher", "review", "files", "terminal", "sidechat"]) {
+    for (const id of ["launcher", "review", "files", "terminal", "sidechat", "plugins"]) {
       const p = pageEl(id);
       if (p) p.hidden = true;
     }
@@ -1966,6 +2011,8 @@
     renderTabs();
     if (tab.kind === "review") refreshDiff().catch(() => {});
     if (tab.kind === "files") loadFiles(state.filesPath).catch(() => {});
+    if (tab.kind === "terminal") ensurePtyTerminal().catch((err) => showToast(err.message, { error: true }));
+    if (tab.kind === "plugins") refreshPluginsPanel().catch((err) => showToast(err.message, { error: true }));
     if (tab.kind === "sidechat") {
       startSidechatPolling();
       if (el.sidechatInput) el.sidechatInput.focus();
@@ -2033,7 +2080,11 @@
     state.filesPath = rel || "";
     if (el.filesPath) el.filesPath.textContent = "/" + (state.filesPath || "");
     if (el.fileViewer) el.fileViewer.hidden = true;
-    const data = await api(`/v1/workspace/files?path=${encodeURIComponent(state.filesPath)}`);
+    const data = await api(
+      `/v1/workspace/files?path=${encodeURIComponent(state.filesPath)}${
+        state.threadId ? `&thread_id=${encodeURIComponent(state.threadId)}` : ""
+      }`
+    );
     if (!el.filesList) return;
     el.filesList.innerHTML = "";
     for (const entry of data.entries || []) {
@@ -2119,7 +2170,241 @@
   }
 
   function renderPlugins() {
-    /* 插件入口已按产品结论移除：不再展示仅含说明的假页面 */
+    openTab("plugins", "插件");
+    refreshPluginsPanel().catch((err) => showToast(err.message, { error: true }));
+  }
+
+  async function refreshPluginsPanel() {
+    const tab = state.pluginsTab || "skills";
+    document.querySelectorAll(".plugins-tab").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-plugins-tab") === tab);
+    });
+    if (el.pluginsSkills) el.pluginsSkills.hidden = tab !== "skills";
+    if (el.pluginsMcp) el.pluginsMcp.hidden = tab !== "mcp";
+    if (el.pluginsInstalled) el.pluginsInstalled.hidden = tab !== "installed";
+    if (tab === "skills") await renderSkillsPane();
+    else if (tab === "mcp") await renderMcpPane();
+    else await renderInstalledPluginsPane();
+  }
+
+  async function renderSkillsPane() {
+    if (!el.pluginsSkills) return;
+    const data = await api("/v1/skills");
+    const skills = data.skills || [];
+    el.pluginsSkills.innerHTML = "";
+    const actions = document.createElement("div");
+    actions.className = "row";
+    actions.innerHTML = "";
+    const btnNew = document.createElement("button");
+    btnNew.type = "button";
+    btnNew.className = "btn";
+    btnNew.textContent = "新建 Skill";
+    btnNew.addEventListener("click", async () => {
+      const name = await showPromptDialog("新建 Skill", { label: "名称", initial: "my-skill" });
+      if (!name) return;
+      const desc = await showPromptDialog("新建 Skill", { label: "简介", initial: "" });
+      await api("/v1/skills", { method: "POST", body: JSON.stringify({ name, description: desc || name }) });
+      showToast("已创建 Skill");
+      await renderSkillsPane();
+    });
+    const btnImport = document.createElement("button");
+    btnImport.type = "button";
+    btnImport.className = "btn ghost";
+    btnImport.textContent = "导入本地目录";
+    btnImport.addEventListener("click", async () => {
+      const path = await showPromptDialog("导入 Skill", { label: "本地目录路径（含 SKILL.md）", initial: "" });
+      if (!path) return;
+      await api("/v1/skills/import", { method: "POST", body: JSON.stringify({ path }) });
+      showToast("已导入 Skill");
+      await renderSkillsPane();
+    });
+    actions.appendChild(btnNew);
+    actions.appendChild(btnImport);
+    el.pluginsSkills.appendChild(actions);
+    for (const s of skills) {
+      const card = document.createElement("div");
+      card.className = "plugin-card";
+      const h = document.createElement("h3");
+      h.textContent = `$${s.name}`;
+      const p = document.createElement("p");
+      p.textContent = `${s.description || ""} · ${s.source}`;
+      const row = document.createElement("div");
+      row.className = "row";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "btn";
+      toggle.textContent = s.enabled ? "停用" : "启用";
+      toggle.addEventListener("click", async () => {
+        await api(`/v1/skills/${encodeURIComponent(s.name)}/enabled`, {
+          method: "POST",
+          body: JSON.stringify({ enabled: !s.enabled }),
+        });
+        await renderSkillsPane();
+      });
+      const view = document.createElement("button");
+      view.type = "button";
+      view.className = "btn ghost";
+      view.textContent = "查看 SKILL.md";
+      view.addEventListener("click", async () => {
+        const detail = await api(`/v1/skills/${encodeURIComponent(s.name)}`);
+        let pre = card.querySelector(".skill-preview");
+        if (!pre) {
+          pre = document.createElement("pre");
+          pre.className = "skill-preview";
+          card.appendChild(pre);
+        }
+        pre.textContent = detail.body || "";
+      });
+      row.appendChild(toggle);
+      row.appendChild(view);
+      card.appendChild(h);
+      card.appendChild(p);
+      card.appendChild(row);
+      el.pluginsSkills.appendChild(card);
+    }
+  }
+
+  async function renderMcpPane() {
+    if (!el.pluginsMcp) return;
+    const data = await api("/v1/mcp/servers");
+    const servers = data.servers || [];
+    el.pluginsMcp.innerHTML = "";
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "btn";
+    add.textContent = "新增 MCP 服务器";
+    add.addEventListener("click", async () => {
+      const name = await showPromptDialog("MCP 服务器", { label: "名称", initial: "local" });
+      if (!name) return;
+      const command = await showPromptDialog("MCP STDIO", { label: "command（留空则用 HTTP url）", initial: "" });
+      let config = {};
+      if (command && command.trim()) {
+        const args = await showPromptDialog("MCP STDIO", { label: "args（空格分隔）", initial: "" });
+        config = { command: command.trim(), args: (args || "").trim() ? args.trim().split(/\s+/) : [] };
+      } else {
+        const url = await showPromptDialog("MCP HTTP", {
+          label: "url",
+          initial: "http://127.0.0.1:8080/mcp",
+        });
+        if (!url) return;
+        config = { url: url.trim() };
+      }
+      await api("/v1/mcp/servers", { method: "POST", body: JSON.stringify({ name, config }) });
+      showToast("已保存 MCP 配置");
+      await renderMcpPane();
+    });
+    el.pluginsMcp.appendChild(add);
+    for (const s of servers) {
+      const card = document.createElement("div");
+      card.className = "plugin-card";
+      const h = document.createElement("h3");
+      h.textContent = s.name;
+      const p = document.createElement("p");
+      const tools = (s.tools || []).map((t) => t.name).join(", ");
+      p.textContent = `${s.transport} · ${s.status}${s.error ? " · " + s.error : ""}${tools ? " · 工具: " + tools : ""}`;
+      const row = document.createElement("div");
+      row.className = "row";
+      const test = document.createElement("button");
+      test.type = "button";
+      test.className = "btn";
+      test.textContent = "测试连接";
+      test.addEventListener("click", async () => {
+        const r = await api(`/v1/mcp/servers/${encodeURIComponent(s.name)}/test`, { method: "POST", body: "{}" });
+        showToast(r.ok ? `已连接，发现 ${(r.tools || []).length} 个工具` : r.error || "失败", { error: !r.ok });
+        await renderMcpPane();
+      });
+      const en = document.createElement("button");
+      en.type = "button";
+      en.className = "btn ghost";
+      en.textContent = s.enabled ? "停用" : "启用";
+      en.addEventListener("click", async () => {
+        await api(`/v1/mcp/servers/${encodeURIComponent(s.name)}/enabled`, {
+          method: "POST",
+          body: JSON.stringify({ enabled: !s.enabled }),
+        });
+        await renderMcpPane();
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn ghost";
+      del.textContent = "删除";
+      del.addEventListener("click", async () => {
+        const ok = await showConfirm("删除 MCP", `确定删除服务器「${s.name}」？`, { danger: true });
+        if (!ok) return;
+        await api(`/v1/mcp/servers/${encodeURIComponent(s.name)}`, { method: "DELETE" });
+        await renderMcpPane();
+      });
+      row.appendChild(test);
+      row.appendChild(en);
+      row.appendChild(del);
+      card.appendChild(h);
+      card.appendChild(p);
+      card.appendChild(row);
+      el.pluginsMcp.appendChild(card);
+    }
+  }
+
+  async function renderInstalledPluginsPane() {
+    if (!el.pluginsInstalled) return;
+    const data = await api("/v1/plugins");
+    const items = data.plugins || [];
+    el.pluginsInstalled.innerHTML = "";
+    const imp = document.createElement("button");
+    imp.type = "button";
+    imp.className = "btn";
+    imp.textContent = "从本地文件夹导入插件包";
+    imp.addEventListener("click", async () => {
+      const path = await showPromptDialog("导入插件", {
+        label: "插件目录（含 .lingshu-plugin/plugin.json）",
+        initial: "",
+      });
+      if (!path) return;
+      await api("/v1/plugins/import", { method: "POST", body: JSON.stringify({ path }) });
+      showToast("已导入插件");
+      await renderInstalledPluginsPane();
+    });
+    el.pluginsInstalled.appendChild(imp);
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "尚未安装本地插件包。";
+      el.pluginsInstalled.appendChild(empty);
+      return;
+    }
+    for (const p of items) {
+      const card = document.createElement("div");
+      card.className = "plugin-card";
+      card.innerHTML = `<h3></h3><p></p>`;
+      card.querySelector("h3").textContent = `${p.name}${p.version ? " · " + p.version : ""}`;
+      card.querySelector("p").textContent = p.description || p.path || "";
+      const row = document.createElement("div");
+      row.className = "row";
+      const en = document.createElement("button");
+      en.type = "button";
+      en.className = "btn";
+      en.textContent = p.enabled ? "停用" : "启用";
+      en.addEventListener("click", async () => {
+        await api(`/v1/plugins/${encodeURIComponent(p.id)}/enabled`, {
+          method: "POST",
+          body: JSON.stringify({ enabled: !p.enabled }),
+        });
+        await renderInstalledPluginsPane();
+      });
+      const un = document.createElement("button");
+      un.type = "button";
+      un.className = "btn ghost";
+      un.textContent = "卸载";
+      un.addEventListener("click", async () => {
+        const ok = await showConfirm("卸载插件", `确定卸载「${p.name}」？`, { danger: true });
+        if (!ok) return;
+        await api(`/v1/plugins/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+        await renderInstalledPluginsPane();
+      });
+      row.appendChild(en);
+      row.appendChild(un);
+      card.appendChild(row);
+      el.pluginsInstalled.appendChild(card);
+    }
   }
 
   function termAppend(text, cls) {
@@ -2506,6 +2791,7 @@
     }
     el.threadTitle.textContent = detail.title || "会话";
     setThreadStatus(detail.status);
+    setPlanModeUi(!!detail.plan_mode);
     state.queueItems = Array.isArray(detail.queue) ? detail.queue : [];
     renderQueueBar();
     if (detail.truncated) {
@@ -2594,7 +2880,9 @@
       case "new-chat":
         persistCurrentDraft();
         clearChatView();
-        el.chatInput.focus();
+        createNewThread()
+          .then(() => el.chatInput && el.chatInput.focus())
+          .catch((err) => showToast(err.message, { error: true }));
         break;
       case "new-window": {
         try {
@@ -2644,7 +2932,18 @@
         break;
       case "open-terminal":
         openTab("terminal", "终端");
-        if (el.terminalInput) el.terminalInput.focus();
+        ensurePtyTerminal().catch((err) => showToast(err.message, { error: true }));
+        break;
+      case "open-plugins":
+        renderPlugins();
+        break;
+      case "toggle-plan-mode":
+        togglePlanMode().catch((err) => showToast(err.message, { error: true }));
+        break;
+      case "new-worktree":
+        state.sessionMode = "worktree";
+        syncSessionModeToggle();
+        createNewThread().catch((err) => showToast(err.message, { error: true }));
         break;
       case "open-sidechat":
         openTab("sidechat", "侧边聊天");
@@ -2691,9 +2990,25 @@
       case "archive-thread":
         if (state.threadId) {
           const cur = (state.threadsCache || []).find((t) => t.id === state.threadId);
-          patchThread(state.threadId, { archived: !(cur && cur.archived) }).catch((err) =>
-            showToast(err.message, { error: true })
-          );
+          const archiving = !(cur && cur.archived);
+          (async () => {
+            if (archiving && cur && cur.worktree) {
+              const cleanup = await showConfirm(
+                "归档 Worktree 会话",
+                "是否一并清理磁盘上的托管 Worktree 目录？（git worktree remove）",
+                { okText: "清理并删除会话", cancelText: "仅归档" }
+              );
+              if (cleanup) {
+                const tid = state.threadId;
+                await api(`/v1/threads/${tid}?cleanup_worktree=true`, { method: "DELETE" });
+                clearChatView();
+                await refreshThreads();
+                showToast("已删除会话并清理 Worktree");
+                return;
+              }
+            }
+            await patchThread(state.threadId, { archived: archiving });
+          })().catch((err) => showToast(err.message, { error: true }));
         }
         break;
       case "mark-unread":
@@ -2889,14 +3204,191 @@
 
   async function ensureThread({ restoreComposer = true } = {}) {
     if (state.threadId) return state.threadId;
+    const mode = state.sessionMode === "worktree" ? "worktree" : "local";
     const thread = await api("/v1/threads", {
       method: "POST",
-      body: JSON.stringify({ title: "新会话" }),
+      body: JSON.stringify({ title: mode === "worktree" ? "Worktree 会话" : "新会话", mode }),
     });
     await refreshThreads();
     // 从「新聊天」首次发送时：selectThread 默认 restoreDraft(空) 会清掉待发附件。
     await selectThread(thread.id, { restoreComposer });
     return thread.id;
+  }
+
+  async function createNewThread() {
+    state.threadId = null;
+    const mode = state.sessionMode === "worktree" ? "worktree" : "local";
+    const thread = await api("/v1/threads", {
+      method: "POST",
+      body: JSON.stringify({ title: mode === "worktree" ? "Worktree 会话" : "新会话", mode }),
+    });
+    await refreshThreads();
+    await selectThread(thread.id);
+    return thread.id;
+  }
+
+  function setPlanModeUi(enabled) {
+    state.planMode = !!enabled;
+    if (el.planModeBadge) el.planModeBadge.hidden = !enabled;
+    if (el.planModeBar) el.planModeBar.hidden = !enabled;
+  }
+
+  async function togglePlanMode() {
+    if (!state.threadId) await ensureThread();
+    const next = !state.planMode;
+    const summary = await api(`/v1/threads/${state.threadId}/plan_mode`, {
+      method: "POST",
+      body: JSON.stringify({ enabled: next }),
+    });
+    setPlanModeUi(!!(summary && summary.plan_mode));
+    showToast(next ? "已进入计划模式" : "已退出计划模式");
+  }
+
+  function appendPlanActions(payload) {
+    if (!el.chatLog) return;
+    const wrap = document.createElement("div");
+    wrap.className = "system-msg plan-actions-wrap";
+    const label = document.createElement("div");
+    label.className = "muted";
+    label.textContent = "计划已就绪";
+    const row = document.createElement("div");
+    row.className = "plan-actions";
+    const approve = document.createElement("button");
+    approve.type = "button";
+    approve.className = "btn primary";
+    approve.textContent = (payload.labels && payload.labels.approve_execute) || "批准并开始执行";
+    approve.addEventListener("click", async () => {
+      try {
+        await api(`/v1/threads/${state.threadId}/plan_action`, {
+          method: "POST",
+          body: JSON.stringify({ action: "approve_execute" }),
+        });
+        setPlanModeUi(false);
+        startPolling();
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    });
+    const revise = document.createElement("button");
+    revise.type = "button";
+    revise.className = "btn ghost";
+    revise.textContent = (payload.labels && payload.labels.revise) || "继续修改计划";
+    revise.addEventListener("click", async () => {
+      try {
+        await api(`/v1/threads/${state.threadId}/plan_action`, {
+          method: "POST",
+          body: JSON.stringify({ action: "revise" }),
+        });
+        setPlanModeUi(true);
+        if (el.chatInput) el.chatInput.focus();
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    });
+    row.appendChild(approve);
+    row.appendChild(revise);
+    wrap.appendChild(label);
+    wrap.appendChild(row);
+    el.chatLog.appendChild(wrap);
+    scrollChatToBottom();
+  }
+
+  async function refreshGitInfo() {
+    try {
+      state.gitInfo = await api("/v1/git/info");
+    } catch (_) {
+      state.gitInfo = { is_git: false };
+    }
+    syncSessionModeToggle();
+  }
+
+  function syncSessionModeToggle() {
+    const isGit = !!(state.gitInfo && state.gitInfo.is_git);
+    if (el.btnModeWorktree) {
+      el.btnModeWorktree.disabled = !isGit;
+      el.btnModeWorktree.title = isGit ? "基于当前分支创建 Worktree 会话" : "需 Git 仓库";
+    }
+    if (el.btnModeLocal) el.btnModeLocal.classList.toggle("active", state.sessionMode === "local");
+    if (el.btnModeWorktree) {
+      el.btnModeWorktree.classList.toggle("active", state.sessionMode === "worktree");
+    }
+    if (!isGit && state.sessionMode === "worktree") state.sessionMode = "local";
+  }
+
+  async function ensurePtyTerminal() {
+    if (!state.threadId) await ensureThread({ restoreComposer: false });
+    if (!el.xtermHost) return;
+    if (!window.Terminal) {
+      showToast("终端组件未加载", { error: true });
+      return;
+    }
+    if (!state.xterm) {
+      state.xterm = new window.Terminal({
+        convertEol: true,
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        fontSize: 13,
+        theme: { background: "#0f1115", foreground: "#e6e6e6" },
+      });
+      const FitMod = window.FitAddon;
+      const FitCtor = FitMod && (FitMod.FitAddon || FitMod.default || FitMod);
+      if (typeof FitCtor === "function") {
+        state.xtermFit = new FitCtor();
+        state.xterm.loadAddon(state.xtermFit);
+      }
+      state.xterm.open(el.xtermHost);
+      state.xterm.onData((data) => {
+        if (!state.threadId) return;
+        api(`/v1/threads/${state.threadId}/terminal/input`, {
+          method: "POST",
+          body: JSON.stringify({ data }),
+        }).catch(() => {});
+      });
+      window.addEventListener("resize", () => {
+        try {
+          if (state.xtermFit) state.xtermFit.fit();
+          if (state.xterm && state.threadId) {
+            api(`/v1/threads/${state.threadId}/terminal/resize`, {
+              method: "POST",
+              body: JSON.stringify({ cols: state.xterm.cols, rows: state.xterm.rows }),
+            }).catch(() => {});
+          }
+        } catch (_) {}
+      });
+    }
+    try {
+      if (state.xtermFit) state.xtermFit.fit();
+    } catch (_) {}
+    const cols = (state.xterm && state.xterm.cols) || 120;
+    const rows = (state.xterm && state.xterm.rows) || 32;
+    const opened = await api(`/v1/threads/${state.threadId}/terminal/open`, {
+      method: "POST",
+      body: JSON.stringify({ cols, rows }),
+    });
+    if (opened.history_b64 && state.xterm) {
+      try {
+        const bin = atob(opened.history_b64);
+        state.xterm.write(bin);
+      } catch (_) {}
+    }
+    if (state.termEs) {
+      try {
+        state.termEs.close();
+      } catch (_) {}
+    }
+    const es = new EventSource(
+      `/v1/threads/${state.threadId}/terminal/stream?token=${encodeURIComponent(state.token || "")}`
+    );
+    state.termEs = es;
+    es.addEventListener("data", (ev) => {
+      try {
+        const payload = JSON.parse(ev.data || "{}");
+        const raw = atob(payload.data_b64 || "");
+        if (state.xterm) state.xterm.write(raw);
+      } catch (_) {}
+    });
+    es.onerror = () => {
+      /* keep alive; browser will retry EventSource */
+    };
   }
 
   async function sendMessage(text) {
@@ -3117,6 +3609,25 @@
     if (baseUrl) baseUrl.value = (state.status && state.status.base_url) || "";
     if (apiKey) apiKey.value = "";
     if (model) model.value = (state.status && state.status.model) || "";
+    try {
+      const shells = await api("/v1/terminal/shells");
+      if (el.settingDefaultTerminal) {
+        const cur = (shells.default || (state.status && state.status.default_terminal) || "").trim();
+        el.settingDefaultTerminal.innerHTML = '<option value="">系统默认</option>';
+        for (const s of shells.shells || []) {
+          const opt = document.createElement("option");
+          opt.value = s.id;
+          opt.textContent = s.label || s.id;
+          if (s.id === cur) opt.selected = true;
+          el.settingDefaultTerminal.appendChild(opt);
+        }
+        if (cur && ![...(shells.shells || [])].some((s) => s.id === cur)) {
+          el.settingDefaultTerminal.value = "";
+        } else if (cur) {
+          el.settingDefaultTerminal.value = cur;
+        }
+      }
+    } catch (_) {}
     await refreshConnection();
     if (!dialog.open) dialog.showModal();
   }
@@ -3138,6 +3649,7 @@
     if (baseUrl && baseUrl.value.trim()) body.base_url = baseUrl.value.trim();
     if (apiKey && apiKey.value.trim()) body.api_key = apiKey.value.trim();
     if (model && model.value.trim()) body.model = model.value.trim();
+    if (el.settingDefaultTerminal) body.default_terminal = el.settingDefaultTerminal.value || "";
     if (Object.keys(body).length) {
       await api("/v1/settings", { method: "PATCH", body: JSON.stringify(body) });
       await refreshStatus();
@@ -3377,6 +3889,7 @@
   async function gitAction(action, paths, hunk) {
     const body = { action, paths };
     if (hunk) body.hunk = hunk;
+    if (state.threadId) body.thread_id = state.threadId;
     await api("/v1/workspace/git", { method: "POST", body: JSON.stringify(body) });
     await refreshDiff();
   }
@@ -3456,7 +3969,41 @@
   el.btnNew.addEventListener("click", () => {
     persistCurrentDraft();
     clearChatView();
-    el.chatInput.focus();
+    createNewThread()
+      .then(() => el.chatInput && el.chatInput.focus())
+      .catch((err) => showToast(err.message, { error: true }));
+  });
+
+  if (el.btnNavPlugins) {
+    el.btnNavPlugins.addEventListener("click", () => renderPlugins());
+  }
+  if (el.btnToggleTerminal) {
+    el.btnToggleTerminal.addEventListener("click", () => runMenuAction("open-terminal"));
+  }
+  if (el.btnExitPlan) {
+    el.btnExitPlan.addEventListener("click", () => togglePlanMode().catch((err) => showToast(err.message, { error: true })));
+  }
+  if (el.btnPlanBarExit) {
+    el.btnPlanBarExit.addEventListener("click", () => togglePlanMode().catch((err) => showToast(err.message, { error: true })));
+  }
+  if (el.btnModeLocal) {
+    el.btnModeLocal.addEventListener("click", () => {
+      state.sessionMode = "local";
+      syncSessionModeToggle();
+    });
+  }
+  if (el.btnModeWorktree) {
+    el.btnModeWorktree.addEventListener("click", () => {
+      if (el.btnModeWorktree.disabled) return;
+      state.sessionMode = "worktree";
+      syncSessionModeToggle();
+    });
+  }
+  document.querySelectorAll(".plugins-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.pluginsTab = btn.getAttribute("data-plugins-tab") || "skills";
+      refreshPluginsPanel().catch((err) => showToast(err.message, { error: true }));
+    });
   });
 
   el.chatForm.addEventListener("submit", async (ev) => {
@@ -4135,7 +4682,7 @@
       runMenuAction("open-files");
       return;
     }
-    if (key === "`") {
+    if (key === "`" || key === "j" || key === "J") {
       ev.preventDefault();
       runMenuAction("open-terminal");
       return;
@@ -4189,6 +4736,16 @@
       else showToast("当前模型不支持推理强度");
       return;
     }
+  });
+
+  // Shift+Tab：切换计划模式
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Tab" || !ev.shiftKey) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const tag = (ev.target && ev.target.tagName) || "";
+    if (tag === "INPUT" || tag === "SELECT") return;
+    ev.preventDefault();
+    runMenuAction("toggle-plan-mode");
   });
 
   updateNavButtons();
@@ -4432,6 +4989,9 @@
   async function runPlusAction(action) {
     if (action === "attach-files-folders") {
       await pickFilesAndFolders();
+    } else if (action === "toggle-plan-mode") {
+      closeComposerPlusMenu({});
+      await togglePlanMode();
     }
   }
 
@@ -4678,6 +5238,7 @@
     .then(() => {
       syncReasoningSelect();
       syncApproveModeLabel();
+      refreshGitInfo().catch(() => {});
       if (el.chatInput) el.chatInput.focus();
     })
     .catch((err) => {
