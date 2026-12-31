@@ -6,6 +6,7 @@
   <title>灵枢 — 电脑端</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="app.css" />
+  <link rel="stylesheet" href="vendor/xterm/xterm.css" />
 </head>
 <body>
   <div id="app">
@@ -48,7 +49,8 @@
               <div class="menu-sep"></div>
               <button type="button" data-action="open-review">打开代码审查<span class="menu-accel">Ctrl+Shift+G</span></button>
               <button type="button" data-action="open-files">打开文件<span class="menu-accel">Ctrl+Shift+E</span></button>
-              <button type="button" data-action="open-terminal">打开终端<span class="menu-accel">Ctrl+`</span></button>
+              <button type="button" data-action="open-terminal">打开终端<span class="menu-accel">Ctrl+` / Ctrl+J</span></button>
+              <button type="button" data-action="open-plugins">插件</button>
             </div>
           </div>
           <div class="menu-root" data-menu="window">
@@ -97,6 +99,7 @@
 
       <nav class="sidebar-nav">
         <button type="button" class="nav-item" id="btn-new-thread"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 12.8 4 9.2 11.4 1.8a1.4 1.4 0 0 1 2 2L6.8 12l-3.6.8Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.8 3.4 12.6 6.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg></span>新聊天</button>
+        <button type="button" class="nav-item" id="btn-nav-plugins"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5h2.2v1.3H5A2.5 2.5 0 0 0 2.5 6.3V8H1.2v2H2.5v1.7A2.5 2.5 0 0 0 5 14.2h2.2v-1.3H5a1.2 1.2 0 0 1-1.2-1.2V10H5V8H3.8V6.3A1.2 1.2 0 0 1 5 5.1h2.2V3.8H5V2.5Zm3.8 0H11a2.5 2.5 0 0 1 2.5 2.5V6.3H15V8h-1.5v1.7A2.5 2.5 0 0 1 11 14.2H8.8v-1.3H11a1.2 1.2 0 0 0 1.2-1.2V10H11V8h1.2V6.3A1.2 1.2 0 0 0 11 5.1H8.8V2.5Z" fill="currentColor"/></svg></span>插件</button>
       </nav>
 
       <div class="sidebar-section" id="pinned-section" hidden>
@@ -141,8 +144,12 @@
         <div class="main-top-left">
           <h1 id="thread-title">选择或新建会话</h1>
           <span class="badge" id="thread-status"></span>
+          <span class="badge plan-badge" id="plan-mode-badge" hidden>计划模式 <button type="button" class="plan-exit" id="btn-exit-plan" title="退出计划模式">×</button></span>
         </div>
         <div class="main-top-right">
+          <button type="button" class="icon-btn" id="btn-toggle-terminal" title="终端 (Ctrl+J)" aria-label="终端">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.4" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M4.6 6.2 6.6 8 4.6 9.8" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.2 9.8h3.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
           <button type="button" class="icon-btn" id="btn-toggle-review" title="工作台" aria-label="工作台">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M9.8 2.2v11.6" stroke="currentColor" fill="none" stroke-width="1.6"/></svg>
           </button>
@@ -162,6 +169,10 @@
 
         <div class="composer-dock">
           <div id="queue-bar" class="queue-bar" hidden></div>
+          <div id="plan-mode-bar" class="plan-mode-bar" hidden>
+            <span>计划模式</span>
+            <button type="button" class="btn ghost tiny" id="btn-plan-bar-exit">退出</button>
+          </div>
           <form id="chat-form" class="composer">
             <div id="composer-attachments" class="composer-attachments" hidden></div>
             <div id="slash-menu" class="slash-menu" hidden></div>
@@ -173,6 +184,7 @@
                   <div id="composer-plus-menu" class="composer-plus-menu" role="menu" hidden>
                     <div id="composer-plus-main" class="composer-plus-main">
                       <button type="button" role="menuitem" data-plus-action="attach-files-folders">文件和文件夹</button>
+                      <button type="button" role="menuitem" data-plus-action="toggle-plan-mode">计划模式</button>
                     </div>
                     <div id="composer-plus-picker" class="composer-plus-picker" hidden>
                       <div class="picker-head">
@@ -197,6 +209,10 @@
                   </div>
                 </div>
                 <button type="button" class="ctx-chip clickable" id="composer-project" title="选择项目">—</button>
+                <div class="session-mode-toggle" id="session-mode-toggle" title="新建会话模式">
+                  <button type="button" class="mode-btn active" data-mode="local" id="btn-mode-local">本地</button>
+                  <button type="button" class="mode-btn" data-mode="worktree" id="btn-mode-worktree" disabled title="需 Git 仓库">Worktree</button>
+                </div>
               </div>
               <div class="composer-right">
                 <select id="model-select" class="model-select" title="模型" disabled>
@@ -295,11 +311,25 @@
       </div>
 
       <div class="workbench-page" id="page-terminal" hidden>
-        <div id="terminal-log" class="terminal-log"></div>
-        <form id="terminal-form" class="terminal-form">
+        <div id="xterm-host" class="xterm-host"></div>
+        <div id="terminal-log" class="terminal-log" hidden></div>
+        <form id="terminal-form" class="terminal-form" hidden>
           <span class="term-prompt">›</span>
           <input id="terminal-input" type="text" autocomplete="off" placeholder="在工作区执行命令…" />
         </form>
+      </div>
+
+      <div class="workbench-page" id="page-plugins" hidden>
+        <div id="plugins-panel" class="plugins-panel">
+          <div class="plugins-tabs">
+            <button type="button" class="plugins-tab active" data-plugins-tab="skills">Skills</button>
+            <button type="button" class="plugins-tab" data-plugins-tab="mcp">MCP 服务器</button>
+            <button type="button" class="plugins-tab" data-plugins-tab="installed">已安装插件</button>
+          </div>
+          <div class="plugins-pane" id="plugins-skills"></div>
+          <div class="plugins-pane" id="plugins-mcp" hidden></div>
+          <div class="plugins-pane" id="plugins-installed" hidden></div>
+        </div>
       </div>
 
       <div class="workbench-page" id="page-sidechat" hidden>
@@ -370,7 +400,13 @@
               <span>默认模型</span>
               <input id="setting-model" type="text" placeholder="例如 openrouter/free" />
             </label>
-            <p class="muted settings-note">国内 / OpenRouter / DeepSeek 等兼容接口均可；保存后立即生效。</p>
+            <label class="dialog-field">
+              <span>默认集成终端</span>
+              <select id="setting-default-terminal">
+                <option value="">系统默认</option>
+              </select>
+            </label>
+            <p class="muted settings-note">国内 / OpenRouter / DeepSeek 等兼容接口均可；默认终端仅对新开终端生效。</p>
           </section>
           <section class="settings-pane" id="settings-appearance" hidden>
             <h2>外观</h2>
@@ -464,6 +500,8 @@
   </dialog>
 
   <script src="qrcode.min.js"></script>
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="vendor/xterm/xterm-addon-fit.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 SPECDIR = Path(SPEC).resolve().parent  # noqa: F821 — PyInstaller 注入 SPEC
 ROOT = SPECDIR.parents[1]
@@ -23,6 +23,7 @@ hiddenimports = sorted(
         collect_submodules("lingshu")
         + collect_submodules("webview")
         + collect_submodules("truststore")
+        + collect_submodules("winpty")
         + [
             "clr",
             "pythonnet",
@@ -31,6 +32,8 @@ hiddenimports = sorted(
             "bottle",
             "proxy_tools",
             "truststore",
+            "winpty",
+            "pywinpty",
         ]
     )
 )
@@ -38,16 +41,27 @@ hiddenimports = sorted(
 datas = [
     (str(DESKTOP_UI), "desktop_ui"),
 ]
+binaries = []
 # pywebview 自带的 JS/HTML 等资源
 try:
     datas += collect_data_files("webview")
 except Exception:
     pass
+# pywinpty / winpty 原生库必须打进安装包，否则 ConPTY 只有初始化转义序列无真实输出
+for pkg in ("winpty", "pywinpty"):
+    try:
+        binaries += collect_dynamic_libs(pkg)
+    except Exception:
+        pass
+    try:
+        datas += collect_data_files(pkg)
+    except Exception:
+        pass
 
 a = Analysis(  # noqa: F821
     [str(SPECDIR / "launcher.py")],
     pathex=[str(SRC)],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

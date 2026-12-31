@@ -22,6 +22,7 @@ import com.lingshu.ui.components.*
 import com.lingshu.ui.theme.lingshuColors
 import com.lingshu.ui.util.ChatEventNormalizer
 import com.lingshu.ui.util.DiffStats
+import com.lingshu.ui.util.PlanMode
 import com.lingshu.viewmodel.DetailUiState
 import com.lingshu.viewmodel.SessionDetailViewModel
 
@@ -57,6 +58,9 @@ private fun SessionDetailContent(
     val diffError by viewModel.diffError.collectAsState()
     val threadStatus by viewModel.threadStatus.collectAsState()
     val queue by viewModel.queue.collectAsState()
+    val planMode by viewModel.planMode.collectAsState()
+    val pendingPlanEventId by viewModel.pendingPlanEventId.collectAsState()
+    val planActionBusy by viewModel.planActionBusy.collectAsState()
 
     var messageText by remember(threadId) { mutableStateOf("") }
     var pendingClear by remember(threadId) { mutableStateOf<String?>(null) }
@@ -118,6 +122,9 @@ private fun SessionDetailContent(
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f)
                         )
+                        if (planMode) {
+                            PlanModeChip(modifier = Modifier.padding(start = 8.dp))
+                        }
                     }
                 },
                 navigationIcon = {
@@ -167,6 +174,7 @@ private fun SessionDetailContent(
                         onStop = { viewModel.interrupt() },
                         queue = queue,
                         sendError = sendError,
+                        planMode = planMode,
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(colors.surfaceElevated)
@@ -267,7 +275,17 @@ private fun SessionDetailContent(
                                     }
                                 }
                                 items(displayEvents, key = { it.id }) { event ->
-                                    ChatEventItem(event = event)
+                                    ChatEventItem(
+                                        event = event,
+                                        pendingPlanEventId = pendingPlanEventId?.toString(),
+                                        planActionsEnabled = !planActionBusy,
+                                        onApprovePlan = {
+                                            viewModel.planAction(PlanMode.ACTION_APPROVE_EXECUTE)
+                                        },
+                                        onRevisePlan = {
+                                            viewModel.planAction(PlanMode.ACTION_REVISE)
+                                        }
+                                    )
                                 }
                             }
                         }

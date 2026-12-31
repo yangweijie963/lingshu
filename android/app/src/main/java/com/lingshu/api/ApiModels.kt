@@ -42,7 +42,8 @@ data class ThreadSummary(
     val status: String, // "idle" | "running" | "waiting_approval" | "error"
     @SerializedName("created_at") val createdAt: Double,
     @SerializedName("event_count") val eventCount: Int,
-    val queue: List<QueuedMessage> = emptyList()
+    val queue: List<QueuedMessage> = emptyList(),
+    @SerializedName("plan_mode") val planMode: Boolean = false
 )
 
 // 会话列表响应
@@ -86,7 +87,8 @@ data class ThreadDetail(
     val approvals: List<ApprovalInfo>,
     val truncated: Boolean = false,
     @SerializedName("truncated_before_id") val truncatedBeforeId: Int = 0,
-    val queue: List<QueuedMessage> = emptyList()
+    val queue: List<QueuedMessage> = emptyList(),
+    @SerializedName("plan_mode") val planMode: Boolean = false
 )
 
 // 审批信息
@@ -103,6 +105,16 @@ data class ResolveApprovalRequest(
 // 模型切换请求
 data class SetModelRequest(
     val model: String
+)
+
+// 计划模式开关
+data class PlanModeRequest(
+    val enabled: Boolean
+)
+
+// 计划操作
+data class PlanActionRequest(
+    val action: String
 )
 
 // 工作区改动（与电脑端 /v1/workspace/diff 共用）

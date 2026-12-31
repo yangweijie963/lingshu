@@ -242,9 +242,14 @@ def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
     assert "帮我批准" not in js
     assert 'value="ask">按规则放行' not in html
     assert 'data-value="approve_for_me"' in html and "按规则放行" in html
-    assert 'id="btn-nav-plugins"' not in html
-    assert 'id="page-plugins"' not in html
+    # Phase 2A：正式恢复真实可用的「插件」入口（Skills / MCP / 已安装）
+    assert 'id="btn-nav-plugins"' in html
+    assert 'id="page-plugins"' in html
+    assert 'data-plugins-tab="skills"' in html
+    assert 'data-plugins-tab="mcp"' in html
     assert "内置工具说明" not in js
+    assert "敬请期待" not in html
+    assert "假商店" not in html
     assert "btn-open-settings" in html
     assert "activity-panel" in html
     assert "command-palette" in html

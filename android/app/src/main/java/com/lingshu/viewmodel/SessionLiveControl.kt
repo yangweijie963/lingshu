@@ -15,6 +15,8 @@ object SessionLiveControl {
         val pendingApprovals: List<ApprovalInfo> = emptyList(),
         val threadStatus: String = "idle",
         val queue: List<QueuedMessage> = emptyList(),
+        val planMode: Boolean = false,
+        val pendingPlanEventId: Int? = null,
         val shouldRefreshDiff: Boolean = false,
         val shouldReloadThread: Boolean = false
     )
@@ -26,6 +28,8 @@ object SessionLiveControl {
         var approvals = current.pendingApprovals
         var status = current.threadStatus
         var queue = current.queue
+        var planMode = current.planMode
+        var pendingPlanEventId = current.pendingPlanEventId
         var refreshDiff = false
         var reloadThread = false
 
@@ -84,6 +88,21 @@ object SessionLiveControl {
                 "tool_result" -> {
                     refreshDiff = true
                 }
+                "plan_mode" -> {
+                    val enabled = com.lingshu.ui.util.PlanMode.parseEnabled(event.payload)
+                    if (enabled != null) {
+                        planMode = enabled
+                        if (!enabled) pendingPlanEventId = null
+                    }
+                }
+                "plan" -> {
+                    pendingPlanEventId = event.id
+                    planMode = true
+                }
+                "user" -> {
+                    // 用户继续输入后，旧计划卡片不再作为当前待操作项
+                    pendingPlanEventId = null
+                }
             }
         }
 
@@ -91,6 +110,8 @@ object SessionLiveControl {
             pendingApprovals = approvals,
             threadStatus = status,
             queue = queue,
+            planMode = planMode,
+            pendingPlanEventId = pendingPlanEventId,
             shouldRefreshDiff = refreshDiff,
             shouldReloadThread = reloadThread
         )

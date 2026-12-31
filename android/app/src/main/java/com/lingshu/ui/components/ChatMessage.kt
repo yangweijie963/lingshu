@@ -24,11 +24,16 @@ import androidx.compose.ui.unit.dp
 import com.lingshu.ui.theme.lingshuColors
 import com.lingshu.ui.util.ChatEventNormalizer
 import com.lingshu.ui.util.EventFormatter
+import com.lingshu.ui.util.PlanMode
 
 @Composable
 fun ChatEventItem(
     event: ChatEventNormalizer.DisplayEvent,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pendingPlanEventId: String? = null,
+    planActionsEnabled: Boolean = true,
+    onApprovePlan: () -> Unit = {},
+    onRevisePlan: () -> Unit = {}
 ) {
     val kind = event.kind
     if (!EventFormatter.shouldDisplay(kind)) return
@@ -37,6 +42,16 @@ fun ChatEventItem(
     if (kind == "approval") return
 
     when {
+        PlanMode.isPlanEvent(kind) -> {
+            PlanActionCard(
+                payload = event.payload,
+                showActions = pendingPlanEventId != null && event.id == pendingPlanEventId,
+                actionsEnabled = planActionsEnabled,
+                onApproveExecute = onApprovePlan,
+                onRevise = onRevisePlan,
+                modifier = modifier.padding(vertical = 6.dp)
+            )
+        }
         EventFormatter.isUser(kind) -> {
             val body = event.text.ifBlank { EventFormatter.messageText(event.payload) }
             if (body.isBlank()) return

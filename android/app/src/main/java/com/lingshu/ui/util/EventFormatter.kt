@@ -13,7 +13,8 @@ object EventFormatter {
         "done",
         "completed",
         "turn_completed",
-        "approval"
+        "approval",
+        "plan_mode"
     )
 
     private val DELTA_KINDS = setOf(
@@ -53,6 +54,8 @@ object EventFormatter {
         kind == "error" || kind == "interrupted"
 
     fun isApprovalResolved(kind: String): Boolean = kind == "approval_resolved"
+
+    fun isPlan(kind: String): Boolean = PlanMode.isPlanEvent(kind)
 
     fun chineseToolName(rawName: String): String {
         val n = rawName.trim().lowercase()
@@ -204,6 +207,7 @@ object EventFormatter {
         isApprovalResolved(kind) -> approvalResolvedLabel(payload)
         isToolLike(kind) -> toolSummary(kind, payload)
         isTerminal(kind) -> terminalLabel(kind, payload)
+        isPlan(kind) -> PlanMode.displayBody(payload)
         else -> messageText(payload)
     }
 

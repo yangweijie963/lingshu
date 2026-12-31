@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from lingshu.attachments import is_valid_attachment_id, load_attachment, store_attachment
 from lingshu.hub import LingshuHub, PairLockedError, local_ipv4
 from lingshu.resources import get_desktop_ui_dir
+from lingshu import serve_phase2a
 
 _MAX_BODY = 1_000_000
 _MAX_ATTACHMENT_BODY = 15_000_000
@@ -143,43 +144,11 @@ class Handler(BaseHTTPRequestHandler):
             # 必须在 /v1/threads/{id}/... 之前匹配，避免 tid="stream"
             self._sse_threads_stream(hub)
             return
-        if path == "/v1/workspace/diff":
-            scope = (qs.get("scope") or ["unstaged"])[0]
-            payload = hub.workspace_diff(scope=str(scope or "unstaged"))
-            blob = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self._send(
-                200,
-                blob,
-                extra={
-                    "Content-Type": "application/json; charset=utf-8",
-                    "Cache-Control": "no-store",
-                },
-            )
+        # Phase 2A：终端/Skills/MCP/插件/git info（含带 thread_id 的 workspace）
+        if serve_phase2a.handle_get(self, path, qs):
             return
         if path == "/v1/projects":
             self._json(200, hub.list_projects())
-            return
-        if path == "/v1/workspace/files":
-            rel = (qs.get("path") or [""])[0]
-            query = (qs.get("q") or [""])[0]
-            try:
-                self._json(200, hub.list_workspace_files(path=str(rel or ""), q=str(query or "")))
-            except FileNotFoundError as exc:
-                self._json(404, {"error": str(exc)})
-            except ValueError as exc:
-                self._json(400, {"error": str(exc)})
-            return
-        if path == "/v1/workspace/file":
-            rel = (qs.get("path") or [""])[0]
-            if not str(rel or "").strip():
-                self._json(400, {"error": "缺少 path"})
-                return
-            try:
-                self._json(200, hub.read_workspace_file(str(rel)))
-            except FileNotFoundError as exc:
-                self._json(404, {"error": str(exc)})
-            except ValueError as exc:
-                self._json(400, {"error": str(exc)})
             return
         if path.startswith("/v1/threads/") and path.endswith("/sidechat/events"):
             tid = path.split("/")[3]
@@ -262,9 +231,7 @@ class Handler(BaseHTTPRequestHandler):
                 meta = store_attachment(name=name, mime=mime, data_b64=data_b64)
                 self._json(201, meta)
                 return
-            if path == "/v1/threads":
-                title = str(body.get("title") or "")
-                self._json(201, hub.create_thread(title))
+            if serve_phase2a.handle_post(self, path, body):
                 return
             if path.startswith("/v1/threads/") and path.endswith("/sidechat/messages"):
                 tid = path.split("/")[3]
@@ -298,23 +265,6 @@ class Handler(BaseHTTPRequestHandler):
                 tid, qid = parts[3], parts[5]
                 self._json(200, hub.steer_queue_item(tid, qid))
                 return
-            if path == "/v1/workspace/git":
-                action = str(body.get("action") or "").strip()
-                paths = body.get("paths") or []
-                if not isinstance(paths, list):
-                    self._json(400, {"error": "paths 必须是数组"})
-                    return
-                hunk = body.get("hunk")
-                hunk_s = str(hunk) if isinstance(hunk, str) else None
-                self._json(
-                    200,
-                    hub.workspace_git(
-                        action=action,
-                        paths=[str(p) for p in paths],
-                        hunk=hunk_s,
-                    ),
-                )
-                return
             if path.startswith("/v1/approvals/"):
                 aid = path.split("/")[3]
                 if "allow" not in body:
@@ -336,10 +286,6 @@ class Handler(BaseHTTPRequestHandler):
                 from_desktop = self.server.hub.is_desktop_token(token or "")
                 self.server.hub.set_workdir(workdir, from_desktop=from_desktop)
                 self._json(200, hub.list_projects())
-                return
-            if path == "/v1/workspace/terminal":
-                command = str(body.get("command") or "").strip()
-                self._json(200, hub.run_terminal(command))
                 return
         except KeyError:
             self._json(404, {"error": "对象不存在"})
@@ -416,9 +362,17 @@ class Handler(BaseHTTPRequestHandler):
                         self._json(400, {"error": "api_key 必须是非空字符串"})
                         return
                     self.server.hub.settings.api_key = api_key.strip()
+                if "default_terminal" in body:
+                    shell = body.get("default_terminal")
+                    if not isinstance(shell, str):
+                        self._json(400, {"error": "default_terminal 必须是字符串"})
+                        return
+                    self.server.hub.set_default_terminal(shell)
                 self._json(200, self.server.hub.status())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})
+            return
+        if serve_phase2a.handle_patch(self, path, body):
             return
         if path.startswith("/v1/threads/") and "/queue/" in path:
             parts = path.split("/")
@@ -451,6 +405,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
+        qs = parse_qs(parsed.query)
         token = self._extract_token()
         if not token or not self.server.hub.check_token(token):
             self._json(401, {"error": "配对口令无效"}, auth=False)
@@ -464,6 +419,8 @@ class Handler(BaseHTTPRequestHandler):
                 except KeyError:
                     self._json(404, {"error": "对象不存在"})
                 return
+        if serve_phase2a.handle_delete(self, path, qs):
+            return
         self._json(404, {"error": "未知接口"})
 
     def _serve_desktop(self, request_path: str) -> None:
@@ -567,6 +524,13 @@ class Handler(BaseHTTPRequestHandler):
             token = header[7:].strip()
         if not token:
             token = self.headers.get("X-Lingshu-Token") or ""
+        # EventSource 无法自定义头：允许 ?token=（仅本机桌面终端流等场景）
+        if not token:
+            try:
+                qs = parse_qs(urlparse(self.path).query)
+                token = str((qs.get("token") or [""])[0] or "")
+            except Exception:
+                token = ""
         return token
 
     def _authorized(self) -> bool:

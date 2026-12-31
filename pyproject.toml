@@ -25,6 +25,7 @@ cloud = [
 ]
 desktop = [
     "pywebview>=5.0",
+    "pywinpty>=2.0.14; sys_platform == 'win32'",
 ]
 dev = [
     "pytest>=8.0",
@@ -33,6 +34,7 @@ dev = [
     "argon2-cffi>=23.1.0",
     "PyJWT>=2.8.0",
     "cryptography>=42.0.0",
+    "pywinpty>=2.0.14; sys_platform == 'win32'",
 ]
 
 [project.scripts]
@@ -50,7 +52,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-lingshu = ["desktop_ui/*"]
+lingshu = ["desktop_ui/**/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

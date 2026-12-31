@@ -1,6 +1,7 @@
 package com.lingshu.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,33 +57,43 @@ fun PairScreen(
     var deviceName by remember { mutableStateOf(prefsManager.deviceName ?: "Android 手机") }
     var scanError by remember { mutableStateOf<String?>(null) }
     var manualExpanded by remember { mutableStateOf(false) }
+    var pairingTarget by remember { mutableStateOf<String?>(null) }
 
     fun applyPairUri(raw: String) {
-        try {
-            val info = PairUri.parse(raw)
-            host = info.host
-            port = info.port.toString()
-            inviteCode = info.invite
-            scanError = null
-            manualExpanded = true
-        } catch (e: Exception) {
-            scanError = e.message ?: "无法识别二维码"
-        }
+        val info = PairUri.parse(raw)
+        host = info.host
+        port = info.port.toString()
+        inviteCode = info.invite
+        scanError = null
+        manualExpanded = true
+    }
+
+    fun beginPair(h: String, p: String, invite: String) {
+        pairingTarget = "$h:$p"
+        scanError = null
+        viewModel.pair(h, p, invite, deviceName)
     }
 
     val scanLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) {
+            // 用户取消扫码：不报错
+            return@rememberLauncherForActivityResult
+        }
         val intentResult = IntentIntegrator.parseActivityResult(result.resultCode, result.data)
         val contents = intentResult?.contents
-        if (!contents.isNullOrBlank()) {
-            try {
-                val info = PairUri.parse(contents)
-                applyPairUri(contents)
-                viewModel.pair(info.host, info.port.toString(), info.invite, deviceName)
-            } catch (_: Exception) {
-                applyPairUri(contents)
-            }
+        if (contents.isNullOrBlank()) {
+            scanError = "未识别到二维码内容，请对准电脑端「手机遥控」二维码重试"
+            return@rememberLauncherForActivityResult
+        }
+        try {
+            val info = PairUri.parse(contents)
+            applyPairUri(contents)
+            beginPair(info.host, info.port.toString(), info.invite)
+        } catch (e: Exception) {
+            scanError = e.message ?: "不是灵枢配对二维码，请扫描电脑端「手机遥控」页的二维码"
+            manualExpanded = true
         }
     }
 
@@ -97,6 +108,7 @@ fun PairScreen(
     }
 
     fun startScan() {
+        scanError = null
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
@@ -110,7 +122,11 @@ fun PairScreen(
 
     LaunchedEffect(initialPairUri) {
         if (!initialPairUri.isNullOrBlank()) {
-            applyPairUri(initialPairUri)
+            try {
+                applyPairUri(initialPairUri)
+            } catch (e: Exception) {
+                scanError = e.message ?: "无法识别配对内容"
+            }
         }
     }
 
@@ -158,14 +174,35 @@ fun PairScreen(
             Spacer(modifier = Modifier.height(36.dp))
 
             LingshuPrimaryButton(
-                text = "扫描二维码",
+                text = if (loading) "正在配对…" else "扫描二维码",
                 onClick = { startScan() },
                 enabled = !loading,
+                loading = loading,
                 modifier = Modifier.fillMaxWidth(),
                 leading = {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                    if (!loading) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                    }
                 }
             )
+
+            // 扫码后配对状态：紧挨主按钮，避免只藏在折叠区底部
+            if (loading) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "正在配对 ${pairingTarget ?: "$host:$port"}…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textPrimary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.textPrimary
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -218,7 +255,7 @@ fun PairScreen(
                     LingshuPrimaryButton(
                         text = "配对",
                         onClick = {
-                            viewModel.pair(host, port, inviteCode, deviceName)
+                            beginPair(host, port, inviteCode)
                         },
                         enabled = !loading,
                         loading = loading,

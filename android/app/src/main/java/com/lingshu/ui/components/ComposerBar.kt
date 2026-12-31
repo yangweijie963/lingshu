@@ -47,12 +47,18 @@ fun ComposerBar(
     onStop: () -> Unit,
     queue: List<QueuedMessage>,
     sendError: String?,
+    planMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = lingshuColors()
     var focused by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
+        if (planMode) {
+            PlanModeChip(
+                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+            )
+        }
         if (queue.isNotEmpty()) {
             Column(
                 modifier = Modifier

@@ -60,9 +60,20 @@ class Agent:
             auto_approve=auto_approve,
             runner=runner,
         )
+        self.plan_mode = False
         self.messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT.format(workdir=str(settings.workdir))}
         ]
+
+    def set_plan_mode(self, enabled: bool) -> None:
+        from lingshu.plan_mode import inject_plan_prompt, strip_plan_prompt
+
+        self.plan_mode = bool(enabled)
+        self.ctx.plan_mode = bool(enabled)
+        if enabled:
+            inject_plan_prompt(self.messages)
+        else:
+            strip_plan_prompt(self.messages)
 
     def ask(
         self,

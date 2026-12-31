@@ -15,8 +15,22 @@ class EventFormatterTest {
         assertFalse(EventFormatter.shouldDisplay("done"))
         assertFalse(EventFormatter.shouldDisplay("completed"))
         assertFalse(EventFormatter.shouldDisplay("turn_completed"))
+        assertFalse(EventFormatter.shouldDisplay("plan_mode"))
         assertTrue(EventFormatter.shouldDisplay("assistant"))
         assertTrue(EventFormatter.shouldDisplay("delta"))
+        assertTrue(EventFormatter.shouldDisplay("plan"))
+    }
+
+    @Test
+    fun planEvent_displayBodyHasNoRawJson() {
+        val body = EventFormatter.displayBody(
+            "plan",
+            mapOf("actions" to listOf("approve_execute", "revise"))
+        )
+        assertTrue(body.contains("计划已就绪"))
+        assertFalse(body.contains("{"))
+        assertFalse(body.contains("["))
+        assertFalse(body.contains("approve_execute"))
     }
 
     @Test

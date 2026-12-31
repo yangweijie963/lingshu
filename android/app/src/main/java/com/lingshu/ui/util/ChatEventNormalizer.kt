@@ -147,6 +147,17 @@ object ChatEventNormalizer {
                 flushDeltasAsStreamed()
             }
 
+            if (EventFormatter.isPlan(kind)) {
+                out += DisplayEvent(
+                    id = ev.id.toString(),
+                    kind = kind,
+                    text = EventFormatter.displayBody(kind, ev.payload),
+                    ts = ev.ts,
+                    payload = ev.payload
+                )
+                continue
+            }
+
             if (EventFormatter.isToolLike(kind)) {
                 if (EventFormatter.isEmptyToolRow(kind, ev.payload)) continue
                 if (EventFormatter.isIncompleteToolFragment(ev.payload)) continue
