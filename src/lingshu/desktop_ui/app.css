@@ -1544,19 +1544,31 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 }
 .conn-grid {
   display: grid;
-  grid-template-columns: 160px 1fr;
+  grid-template-columns: 200px 1fr;
   gap: 14px;
   margin-top: 12px;
 }
+/* 纯白静区 ≥16px：深色主题下仍保持白底，避免 ZXing 扫不到定位角 */
 .qrbox {
-  width: 160px;
-  height: 160px;
-  background: #fff;
+  width: 200px;
+  height: 200px;
+  padding: 16px;
+  box-sizing: border-box;
+  background: #ffffff;
   border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+}
+.qrbox canvas,
+.qrbox img {
+  display: block;
+  width: 168px !important;
+  height: 168px !important;
+  max-width: 168px;
+  max-height: 168px;
+  border-radius: 0;
 }
 .conn-fields { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .conn-fields label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }

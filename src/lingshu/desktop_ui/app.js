@@ -2549,11 +2549,14 @@
     el.connHint.textContent = c.hint || "";
     el.qrcode.innerHTML = "";
     if (window.QRCode) {
+      // 168×168 落入 200×200 + 16px 白边静区内，避免圆角/overflow 裁切定位角
       // eslint-disable-next-line no-new
       new QRCode(el.qrcode, {
         text: c.pair_uri,
-        width: 164,
-        height: 164,
+        width: 168,
+        height: 168,
+        colorDark: "#000000",
+        colorLight: "#ffffff",
         correctLevel: QRCode.CorrectLevel.M,
       });
     } else {
