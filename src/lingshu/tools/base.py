@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Protocol  # Any used by browser_policy / browser_cdp
 
 from lingshu.redact import redact_tool_output
 
@@ -30,6 +30,8 @@ class ToolContext:
     runner: CommandRunner | None = None
     plan_mode: bool = False
     terminal_key: str = ""
+    browser_policy: Any = None
+    browser_cdp: Any = None
 
     def __post_init__(self) -> None:
         # Windows 上 tempfile / 用户 TEMP 常给出 8.3 短路径（如 RUNNER~1）；

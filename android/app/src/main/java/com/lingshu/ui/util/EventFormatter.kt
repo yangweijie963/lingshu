@@ -14,7 +14,8 @@ object EventFormatter {
         "completed",
         "turn_completed",
         "approval",
-        "plan_mode"
+        "plan_mode",
+        "goal"
     )
 
     private val DELTA_KINDS = setOf(
@@ -208,6 +209,19 @@ object EventFormatter {
         isToolLike(kind) -> toolSummary(kind, payload)
         isTerminal(kind) -> terminalLabel(kind, payload)
         isPlan(kind) -> PlanMode.displayBody(payload)
+        kind == "auto_review" -> {
+            stringOf(payload["message"])?.trim()?.takeIf { it.isNotEmpty() }
+                ?: stringOf(payload["reason"])?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "自动审查事件"
+        }
+        kind == "goal" -> {
+            val desc = stringOf(payload["description"])?.trim().orEmpty()
+            if (desc.isBlank()) "目标已清除"
+            else {
+                val label = stringOf(payload["status_label"])?.trim().orEmpty()
+                "目标：$desc" + if (label.isNotBlank()) " · $label" else ""
+            }
+        }
         else -> messageText(payload)
     }
 

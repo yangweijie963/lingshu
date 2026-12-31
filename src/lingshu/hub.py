@@ -30,6 +30,12 @@ from lingshu.workspace_diff import collect_workspace_diff
 from lingshu.workspace_git import collect_scoped_diff, git_mutate
 from lingshu.workspace_fs import list_workspace, read_workspace_file, resolve_under
 from lingshu.hub_phase2a import Phase2AMixin, apply_loaded_fields, enrich_thread_summary, persist_fields
+from lingshu.hub_phase2b import (
+    Phase2BMixin,
+    apply_goal_loaded,
+    enrich_goal_summary,
+    goal_persist_fields,
+)
 from lingshu.skills import extract_skill_mentions, skills_context_block
 from lingshu.terminal_pty import terminal_manager
 
@@ -38,12 +44,11 @@ PAIR_FREE_ATTEMPTS = 5
 PAIR_MAX_BACKOFF = 300.0
 MAX_MODEL_LEN = 200
 
-# 三档审批语义；中间档对外称「按规则放行」（规则自动放行，不是 Codex 式逐条自动审查）
+# 三档审批语义；中间档「帮我批准」= 独立 AI 逐条审查（auto_review.py），兼容旧配置值 approve_for_me
 APPROVAL_MODE_HELP = {
     "ask": "写入文件与高风险命令均需你批准",
     "approve_for_me": (
-        "按规则放行：按安全规则自动放行工作区写入与低风险命令；"
-        "判定为高风险的 shell 仍需你批准。不是模型逐条自动审查。"
+        "将由独立 AI 逐条审查高风险操作，低风险自动放行，存疑自动交你确认"
     ),
     "full": "不再询问确认，可执行允许范围内的文件与命令",
 }
@@ -170,6 +175,8 @@ class ThreadState:
     worktree_branch: str = ""
     workdir: str = ""
     repo_root: str = ""
+    # Phase 2B
+    goal: Any = None
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
@@ -187,7 +194,7 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
         pass
 
 
-class LingshuHub(Phase2AMixin):
+class LingshuHub(Phase2AMixin, Phase2BMixin):
     def __init__(
         self,
         settings: Settings,
@@ -213,8 +220,7 @@ class LingshuHub(Phase2AMixin):
         self.threads_path = threads_path or (self.pairing.path.parent / "threads.json")
         self.ui_prefs_path = self.threads_path.parent / "ui_prefs.json"
         self.projects = projects or ProjectStore(path=self.pairing.path.parent / "projects.json")
-        # 审批模式：ask / approve_for_me（对外「按规则放行」） / full
-        # approve_for_me = 按 safety 规则自动放行写入与低风险命令（非模型自动审查）
+        # 审批模式：ask / approve_for_me（对外「帮我批准」= 独立 AI 逐条审查） / full
         self.approval_mode = "ask"
         self.reasoning_effort = "medium"
         self.ui_theme = "light"
@@ -232,6 +238,7 @@ class LingshuHub(Phase2AMixin):
             self.projects.touch(str(self.settings.workdir))
         except ValueError:
             pass
+        self._init_phase2b()
 
     @property
     def invite(self) -> str:
@@ -298,6 +305,7 @@ class LingshuHub(Phase2AMixin):
             "reasoning_effort": self.reasoning_effort,
             "theme": self.ui_theme,
             "default_terminal": self.default_terminal or "",
+            **self.phase2b_status_fields(),
         }
 
     def connection_info(self, *, port: int, bind_host: str = "0.0.0.0") -> dict[str, Any]:
@@ -623,6 +631,14 @@ class LingshuHub(Phase2AMixin):
                 self._push(state, "notice", {"text": "已进入计划模式。请描述目标，我将只读规划。"})
                 return self._thread_summary(state)
             text = rest
+        # /goal 斜杠命令（启动 / 暂停 / 继续 / 编辑 / 清除）
+        if text.lower().startswith("/goal"):
+            try:
+                handled = self.maybe_handle_goal_slash(tid, text)
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
+            if handled is not None:
+                return self._thread_summary(self._get(tid))  # type: ignore[arg-type]
         att_ids = normalize_attachment_refs(attachments)
         ws_paths = normalize_workspace_paths(workspace_paths)
         state = self._get(tid)
@@ -754,6 +770,7 @@ class LingshuHub(Phase2AMixin):
                     state.saved_messages = list(state.agent.messages)
             self._emit_status(state, prev_status)
             self._push(state, "done", {"ok": True})
+            self._advance_goal_after_ask(state, result_text=result_text, failed=False)
         except AgentInterrupted:
             with state.lock:
                 prev_status = state.status
@@ -770,6 +787,7 @@ class LingshuHub(Phase2AMixin):
                 state.cancel.clear()
             self._emit_status(state, prev_status)
             self._push(state, "error", {"message": str(exc)})
+            self._advance_goal_after_ask(state, result_text=str(exc), failed=True)
         except Exception as exc:
             with state.lock:
                 prev_status = state.status
@@ -777,6 +795,7 @@ class LingshuHub(Phase2AMixin):
                 state.cancel.clear()
             self._emit_status(state, prev_status)
             self._push(state, "error", {"message": redact_text(str(exc))})
+            self._advance_goal_after_ask(state, result_text=redact_text(str(exc)), failed=True)
         finally:
             self._drain_queue(state)
 
@@ -837,14 +856,14 @@ class LingshuHub(Phase2AMixin):
 
     def _persist_ui_prefs(self) -> None:
         try:
-            _atomic_write_json(
-                self.ui_prefs_path,
-                {
-                    "theme": self.ui_theme,
-                    "workdir": self._ui_workdir or str(self.settings.workdir),
-                    "default_terminal": self.default_terminal or "",
-                },
-            )
+            payload = {
+                "theme": self.ui_theme,
+                "workdir": self._ui_workdir or str(self.settings.workdir),
+                "default_terminal": self.default_terminal or "",
+            }
+            if hasattr(self, "_persist_phase2b_prefs_fields"):
+                payload.update(self._persist_phase2b_prefs_fields())
+            _atomic_write_json(self.ui_prefs_path, payload)
         except OSError:
             pass
 
@@ -939,7 +958,7 @@ class LingshuHub(Phase2AMixin):
             llm: LLMClient = scripted_write_hello() if self.mock else OpenAICompatClient(self.settings)
 
             def confirm(reason: str) -> bool:
-                return self._confirm(state, reason)
+                return self._confirm_with_auto_review(state, reason)
 
             def on_event(kind: str, payload: dict[str, Any]) -> None:
                 self._push(state, kind, payload)
@@ -986,12 +1005,15 @@ class LingshuHub(Phase2AMixin):
                 if rebuilt:
                     state.agent.messages = rebuilt
             self.prepare_agent_phase2a(state)
+            self.prepare_agent_phase2b(state)
         else:
             # 复用已有 Agent 时仍绑定当前会话的中断标志与审批模式
             state.agent.should_cancel = lambda: state.cancel.is_set()
             state.agent.ctx.auto_approve = self.approval_mode == "full"
             state.agent.ctx.confirm_writes = self.approval_mode == "ask"
+            state.agent.ctx.confirm = lambda reason: self._confirm_with_auto_review(state, reason)
             self.prepare_agent_phase2a(state)
+            self.prepare_agent_phase2b(state)
         return state.agent
 
     def set_auto_approve(self, enabled: bool) -> dict[str, Any]:
@@ -1001,13 +1023,14 @@ class LingshuHub(Phase2AMixin):
         """设置审批档位。
 
         - ask（请求批准）：confirm_writes=True，auto_approve=False
-        - approve_for_me（按规则放行）：confirm_writes=False，auto_approve=False
-          （写入与低风险命令按 safety 规则自动放行；needs_confirm 的 shell 仍询问）
+        - approve_for_me（帮我批准）：confirm_writes=False，auto_approve=False
+          高风险动作先走独立 AI 审查（auto_review.py）；approve 放行，block/异常 fail-closed 交人审
         - full（完全访问）：auto_approve=True（全部自动放行）
-
-        中间档对外不得称为「帮我批准」；该名称仅留给真正的逐条自动审查。
         """
         mode = (mode or "").strip()
+        # 兼容旧别名
+        if mode in {"帮我批准", "auto_review"}:
+            mode = "approve_for_me"
         if mode not in {"ask", "approve_for_me", "full"}:
             raise ValueError("approval_mode 必须是 ask / approve_for_me / full")
         self.approval_mode = mode
@@ -1016,6 +1039,7 @@ class LingshuHub(Phase2AMixin):
                 if state.agent is not None:
                     state.agent.ctx.auto_approve = mode == "full"
                     state.agent.ctx.confirm_writes = mode == "ask"
+        self._persist_ui_prefs()
         return self.status()
 
     def set_reasoning_effort(self, effort: str) -> dict[str, Any]:
@@ -1083,7 +1107,8 @@ class LingshuHub(Phase2AMixin):
                     found = True
         return msgs if found else None
 
-    def _confirm(self, state: ThreadState, reason: str) -> bool:
+    def _confirm_human(self, state: ThreadState, reason: str) -> bool:
+        """常规人审卡片（亦作为自动审查 fail-closed 回落）。"""
         if state.cancel.is_set():
             return False
         pending = PendingApproval(id=uuid.uuid4().hex[:10], thread_id=state.id, reason=reason)
@@ -1122,6 +1147,9 @@ class LingshuHub(Phase2AMixin):
         allowed = bool(pending.event.is_set() and pending.allowed and not state.cancel.is_set())
         self._push(state, "approval_resolved", {"id": pending.id, "allowed": allowed})
         return allowed
+
+    def _confirm(self, state: ThreadState, reason: str) -> bool:
+        return self._confirm_with_auto_review(state, reason)
 
     def _push(self, state: ThreadState, kind: str, payload: dict[str, Any]) -> None:
         with state.lock:
@@ -1171,6 +1199,7 @@ class LingshuHub(Phase2AMixin):
                         "sidechat_events": [e.as_dict() for e in state.sidechat_events[-200:]],
                         "sidechat_seq": state.sidechat_seq,
                         **persist_fields(state),
+                        **goal_persist_fields(state),
                     }
                 )
         try:
@@ -1273,6 +1302,7 @@ class LingshuHub(Phase2AMixin):
                 sidechat_seq=int(item.get("sidechat_seq") or (side_events[-1].id if side_events else 0)),
             )
             apply_loaded_fields(state, item)
+            apply_goal_loaded(state, item)
             loaded[tid] = state
         with self._lock:
             self.threads = loaded
@@ -1292,7 +1322,8 @@ class LingshuHub(Phase2AMixin):
             "draft": state.draft,
             "queue": [q.as_dict() for q in state.queue],
         }
-        return enrich_thread_summary(state, summary)
+        summary = enrich_thread_summary(state, summary)
+        return enrich_goal_summary(state, summary)
 
     def get_sidechat(self, tid: str) -> dict[str, Any] | None:
         state = self._get(tid)

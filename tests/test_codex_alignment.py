@@ -167,7 +167,7 @@ def test_ask_mode_confirms_file_writes(tmp_path: Path) -> None:
 
 
 def test_approve_for_me_auto_allows_writes_but_confirms_risky_shell(tmp_path: Path) -> None:
-    """按规则放行（approve_for_me）：写入自动放行；needs_confirm 的 shell 仍询问。"""
+    """帮我批准（approve_for_me）底层：confirm_writes=False 时写入不经 confirm；高风险 shell 仍询问。"""
     from lingshu.tools.shell import _run_shell
 
     called = {"n": 0}
@@ -211,8 +211,8 @@ def test_approval_mode_help_is_honest(hub_server) -> None:
         assert body["approval_mode"] == "approve_for_me"
         assert body["auto_approve"] is False
         help_text = body.get("approval_mode_help") or ""
-        assert "安全规则" in help_text
-        assert "不是模型" in help_text
+        assert "独立 AI" in help_text
+        assert "不是模型" not in help_text
 
 
 def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
@@ -237,16 +237,19 @@ def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
     assert "btn-interrupt" not in html
     assert "btn-footer-connection" not in html
     assert "btn-theme-toggle" not in html
-    assert "请求批准" in html and "按规则放行" in html and "完全访问" in html
-    assert "帮我批准" not in html
-    assert "帮我批准" not in js
-    assert 'value="ask">按规则放行' not in html
-    assert 'data-value="approve_for_me"' in html and "按规则放行" in html
+    assert "请求批准" in html and "帮我批准" in html and "完全访问" in html
+    assert "帮我批准" in js
+    assert "按规则放行" not in html
+    assert 'data-value="approve_for_me"' in html and "帮我批准" in html
     # Phase 2A：正式恢复真实可用的「插件」入口（Skills / MCP / 已安装）
     assert 'id="btn-nav-plugins"' in html
     assert 'id="page-plugins"' in html
     assert 'data-plugins-tab="skills"' in html
     assert 'data-plugins-tab="mcp"' in html
+    # Phase 2B
+    assert 'id="btn-nav-automations"' in html
+    assert 'id="page-browser"' in html
+    assert 'id="btn-voice-mic"' in html
     assert "内置工具说明" not in js
     assert "敬请期待" not in html
     assert "假商店" not in html
@@ -256,7 +259,7 @@ def test_desktop_ui_no_alert_and_keeps_menubar() -> None:
     assert "function showToast" in js
     assert "请再运行一次灵枢电脑端以打开新窗口" not in js
     assert "bridge.new_window" in js
-    assert "非模型逐条" in html or "不是模型" in js
+    assert "独立 AI" in html or "独立 AI" in js
     assert "hasPendingPayload()" in js
     assert "flushDraftSync" in js
     assert "thread-unread-dot" in js

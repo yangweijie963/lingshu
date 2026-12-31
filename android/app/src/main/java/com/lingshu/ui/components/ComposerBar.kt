@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.lingshu.api.QueuedMessage
 import com.lingshu.ui.theme.lingshuColors
+import com.lingshu.ui.util.GoalMode
 
 @Composable
 fun ComposerBar(
@@ -48,6 +50,11 @@ fun ComposerBar(
     queue: List<QueuedMessage>,
     sendError: String?,
     planMode: Boolean = false,
+    goal: GoalMode.GoalUi? = null,
+    onGoalPause: (() -> Unit)? = null,
+    onGoalResume: (() -> Unit)? = null,
+    onGoalClear: (() -> Unit)? = null,
+    onVoiceClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = lingshuColors()
@@ -57,6 +64,15 @@ fun ComposerBar(
         if (planMode) {
             PlanModeChip(
                 modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+            )
+        }
+        if (GoalMode.barVisible(goal) && goal != null) {
+            GoalBar(
+                goal = goal,
+                onPause = { onGoalPause?.invoke() },
+                onResume = { onGoalResume?.invoke() },
+                onClear = { onGoalClear?.invoke() },
+                modifier = Modifier.padding(bottom = 8.dp)
             )
         }
         if (queue.isNotEmpty()) {
@@ -161,6 +177,19 @@ fun ComposerBar(
                                     .size(20.dp)
                             )
                         }
+                    }
+                }
+                if (onVoiceClick != null) {
+                    IconButton(
+                        onClick = onVoiceClick,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "语音输入",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
                 IconButton(
