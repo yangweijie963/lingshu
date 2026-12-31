@@ -1,5 +1,12 @@
 package com.lingshu.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -25,6 +33,7 @@ import com.lingshu.ui.util.DiffStats
 import com.lingshu.ui.util.PlanMode
 import com.lingshu.viewmodel.DetailUiState
 import com.lingshu.viewmodel.SessionDetailViewModel
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +70,8 @@ private fun SessionDetailContent(
     val planMode by viewModel.planMode.collectAsState()
     val pendingPlanEventId by viewModel.pendingPlanEventId.collectAsState()
     val planActionBusy by viewModel.planActionBusy.collectAsState()
+    val goal by viewModel.goal.collectAsState()
+    val context = LocalContext.current
 
     var messageText by remember(threadId) { mutableStateOf("") }
     var pendingClear by remember(threadId) { mutableStateOf<String?>(null) }
@@ -68,6 +79,20 @@ private fun SessionDetailContent(
     var expandedDiffPath by remember(threadId) { mutableStateOf<String?>(null) }
     val busy = threadStatus == "running" || threadStatus == "waiting_approval"
     val showComposer = selectedTab == 0
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val spoken = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.trim()
+            .orEmpty()
+        if (spoken.isNotBlank()) {
+            messageText = if (messageText.isBlank()) spoken else "$messageText$spoken"
+        }
+    }
 
     val displayEvents = remember(events) {
         ChatEventNormalizer.normalize(events)
@@ -175,6 +200,29 @@ private fun SessionDetailContent(
                         queue = queue,
                         sendError = sendError,
                         planMode = planMode,
+                        goal = goal,
+                        onGoalPause = { viewModel.goalAction("pause") },
+                        onGoalResume = { viewModel.goalAction("resume") },
+                        onGoalClear = { viewModel.goalAction("clear") },
+                        onVoiceClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(
+                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                )
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.CHINA)
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "请说话…")
+                            }
+                            try {
+                                speechLauncher.launch(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                Toast.makeText(
+                                    context,
+                                    "本机没有可用的语音识别服务",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(colors.surfaceElevated)

@@ -50,6 +50,8 @@
               <button type="button" data-action="open-review">打开代码审查<span class="menu-accel">Ctrl+Shift+G</span></button>
               <button type="button" data-action="open-files">打开文件<span class="menu-accel">Ctrl+Shift+E</span></button>
               <button type="button" data-action="open-terminal">打开终端<span class="menu-accel">Ctrl+` / Ctrl+J</span></button>
+              <button type="button" data-action="open-browser">打开浏览器<span class="menu-accel">Ctrl+Shift+B</span></button>
+              <button type="button" data-action="open-automations">定时任务</button>
               <button type="button" data-action="open-plugins">插件</button>
             </div>
           </div>
@@ -99,6 +101,7 @@
 
       <nav class="sidebar-nav">
         <button type="button" class="nav-item" id="btn-new-thread"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 12.8 4 9.2 11.4 1.8a1.4 1.4 0 0 1 2 2L6.8 12l-3.6.8Z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.8 3.4 12.6 6.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg></span>新聊天</button>
+        <button type="button" class="nav-item" id="btn-nav-automations"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M8 5.2v3.2l2 1.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>定时任务</button>
         <button type="button" class="nav-item" id="btn-nav-plugins"><span class="nav-ico"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5h2.2v1.3H5A2.5 2.5 0 0 0 2.5 6.3V8H1.2v2H2.5v1.7A2.5 2.5 0 0 0 5 14.2h2.2v-1.3H5a1.2 1.2 0 0 1-1.2-1.2V10H5V8H3.8V6.3A1.2 1.2 0 0 1 5 5.1h2.2V3.8H5V2.5Zm3.8 0H11a2.5 2.5 0 0 1 2.5 2.5V6.3H15V8h-1.5v1.7A2.5 2.5 0 0 1 11 14.2H8.8v-1.3H11a1.2 1.2 0 0 0 1.2-1.2V10H11V8h1.2V6.3A1.2 1.2 0 0 0 11 5.1H8.8V2.5Z" fill="currentColor"/></svg></span>插件</button>
       </nav>
 
@@ -147,6 +150,9 @@
           <span class="badge plan-badge" id="plan-mode-badge" hidden>计划模式 <button type="button" class="plan-exit" id="btn-exit-plan" title="退出计划模式">×</button></span>
         </div>
         <div class="main-top-right">
+          <button type="button" class="icon-btn" id="btn-toggle-browser" title="浏览器 (Ctrl+Shift+B)" aria-label="浏览器">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.4" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M2.6 8h10.8M8 2.6c1.6 1.8 2.4 3.6 2.4 5.4S9.6 11.6 8 13.4C6.4 11.6 5.6 9.8 5.6 8S6.4 4.4 8 2.6Z" stroke="currentColor" fill="none" stroke-width="1.4"/></svg>
+          </button>
           <button type="button" class="icon-btn" id="btn-toggle-terminal" title="终端 (Ctrl+J)" aria-label="终端">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.4" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M4.6 6.2 6.6 8 4.6 9.8" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.2 9.8h3.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/></svg>
           </button>
@@ -173,6 +179,19 @@
             <span>计划模式</span>
             <button type="button" class="btn ghost tiny" id="btn-plan-bar-exit">退出</button>
           </div>
+          <div id="goal-bar" class="goal-bar" hidden>
+            <div class="goal-bar-main">
+              <strong id="goal-bar-title">目标</strong>
+              <span class="muted" id="goal-bar-meta"></span>
+              <span class="badge" id="goal-bar-status"></span>
+            </div>
+            <div class="goal-bar-actions">
+              <button type="button" class="btn ghost tiny" id="btn-goal-pause">暂停</button>
+              <button type="button" class="btn ghost tiny" id="btn-goal-resume" hidden>继续</button>
+              <button type="button" class="btn ghost tiny" id="btn-goal-edit">编辑</button>
+              <button type="button" class="btn ghost tiny" id="btn-goal-clear">清除</button>
+            </div>
+          </div>
           <form id="chat-form" class="composer">
             <div id="composer-attachments" class="composer-attachments" hidden></div>
             <div id="slash-menu" class="slash-menu" hidden></div>
@@ -185,6 +204,8 @@
                     <div id="composer-plus-main" class="composer-plus-main">
                       <button type="button" role="menuitem" data-plus-action="attach-files-folders">文件和文件夹</button>
                       <button type="button" role="menuitem" data-plus-action="toggle-plan-mode">计划模式</button>
+                      <button type="button" role="menuitem" data-plus-action="start-goal">目标</button>
+                      <button type="button" role="menuitem" data-plus-action="attach-chrome">附加 Chrome</button>
                     </div>
                     <div id="composer-plus-picker" class="composer-plus-picker" hidden>
                       <div class="picker-head">
@@ -196,15 +217,15 @@
                   </div>
                 </div>
                 <div class="approve-wrap" id="approve-wrap">
-                  <button type="button" class="approve-select" id="approve-mode-btn" title="审批模式：请求批准 / 按规则放行 / 完全访问" aria-haspopup="listbox" aria-expanded="false">请求批准</button>
+                  <button type="button" class="approve-select" id="approve-mode-btn" title="审批模式：请求批准 / 帮我批准 / 完全访问" aria-haspopup="listbox" aria-expanded="false">请求批准</button>
                   <select id="approve-mode" class="approve-select-native" hidden aria-hidden="true">
                     <option value="ask">请求批准</option>
-                    <option value="approve_for_me">按规则放行</option>
+                    <option value="approve_for_me">帮我批准</option>
                     <option value="full">完全访问</option>
                   </select>
                   <div class="approve-menu" id="approve-menu" hidden role="listbox">
                     <button type="button" role="option" data-value="ask" title="写入文件与高风险命令均需你批准">请求批准</button>
-                    <button type="button" role="option" data-value="approve_for_me" title="按安全规则自动放行工作区写入与低风险命令；高风险 shell 仍需批准（非模型逐条审查）">按规则放行</button>
+                    <button type="button" role="option" data-value="approve_for_me" title="将由独立 AI 逐条审查高风险操作，低风险自动放行，存疑自动交你确认">帮我批准</button>
                     <button type="button" role="option" data-value="full" title="不再询问确认，可执行允许范围内的文件与命令">完全访问</button>
                   </div>
                 </div>
@@ -224,6 +245,10 @@
                   <option value="high">高</option>
                   <option value="xhigh">极高</option>
                 </select>
+                <button type="button" class="icon-btn voice-btn" id="btn-voice-mic" title="语音输入 (Ctrl+M)" aria-label="语音输入" aria-pressed="false">
+                  <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.2" width="4" height="7.2" rx="2" stroke="currentColor" fill="none" stroke-width="1.5"/><path d="M3.8 7.6a4.2 4.2 0 0 0 8.4 0M8 11.8v2" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/></svg>
+                </button>
+                <span id="voice-status" class="voice-status" hidden>录音中</span>
                 <button type="submit" class="send-btn" id="btn-send" disabled title="发送">↑</button>
               </div>
             </div>
@@ -332,6 +357,44 @@
         </div>
       </div>
 
+      <div class="workbench-page" id="page-automations" hidden>
+        <div id="automations-panel" class="automations-panel">
+          <div class="automations-tabs">
+            <button type="button" class="plugins-tab active" data-auto-tab="triage">待处理收件箱</button>
+            <button type="button" class="plugins-tab" data-auto-tab="tasks">任务列表</button>
+          </div>
+          <div class="auto-pane" id="auto-triage">
+            <div class="row gap">
+              <button type="button" class="btn ghost tiny active" data-triage-filter="all">全部</button>
+              <button type="button" class="btn ghost tiny" data-triage-filter="unread">未读</button>
+            </div>
+            <div id="triage-list" class="auto-list"></div>
+          </div>
+          <div class="auto-pane" id="auto-tasks" hidden>
+            <div class="row gap">
+              <button type="button" class="btn primary tiny" id="btn-auto-new">新建任务</button>
+            </div>
+            <div id="automation-list" class="auto-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="workbench-page" id="page-browser" hidden>
+        <div class="browser-panel">
+          <div class="browser-toolbar">
+            <button type="button" class="icon-btn tiny" id="btn-browser-back" title="后退">←</button>
+            <button type="button" class="icon-btn tiny" id="btn-browser-forward" title="前进">→</button>
+            <button type="button" class="icon-btn tiny" id="btn-browser-reload" title="刷新">↻</button>
+            <input id="browser-url" type="text" placeholder="http://localhost:… 或本地 HTML" />
+            <button type="button" class="btn tiny" id="btn-browser-go">前往</button>
+            <button type="button" class="btn ghost tiny" id="btn-browser-capture">截取发回</button>
+            <button type="button" class="btn ghost tiny" id="btn-browser-capture-note">附注发回</button>
+          </div>
+          <iframe id="browser-frame" class="browser-frame" sandbox="allow-same-origin allow-scripts allow-forms allow-popups" title="浏览器预览"></iframe>
+          <p class="muted settings-note" id="browser-hint">默认放行 localhost / 127.0.0.1；外网预览需在「设置 > 浏览器」允许或走审批。</p>
+        </div>
+      </div>
+
       <div class="workbench-page" id="page-sidechat" hidden>
         <div class="sidechat-panel">
           <div class="sidechat-toolbar">
@@ -375,6 +438,8 @@
         <nav class="settings-nav" id="settings-nav">
           <button type="button" class="settings-nav-item active" data-settings-tab="general">通用</button>
           <button type="button" class="settings-nav-item" data-settings-tab="appearance">外观</button>
+          <button type="button" class="settings-nav-item" data-settings-tab="browser">浏览器</button>
+          <button type="button" class="settings-nav-item" data-settings-tab="voice">语音</button>
           <button type="button" class="settings-nav-item" data-settings-tab="connection">连接</button>
           <button type="button" class="settings-nav-item" data-settings-tab="shortcuts">快捷键</button>
         </nav>
@@ -406,7 +471,11 @@
                 <option value="">系统默认</option>
               </select>
             </label>
-            <p class="muted settings-note">国内 / OpenRouter / DeepSeek 等兼容接口均可；默认终端仅对新开终端生效。</p>
+            <label class="dialog-field">
+              <span>自动审查规则（帮我批准）</span>
+              <textarea id="setting-auto-review-rules" rows="3" placeholder="自定义安全审查策略，例如：禁止删除生产数据、禁止外发密钥…"></textarea>
+            </label>
+            <p class="muted settings-note">国内 / OpenRouter / DeepSeek 等兼容接口均可；默认终端仅对新开终端生效。「帮我批准」由独立 AI 逐条审查高风险操作。</p>
           </section>
           <section class="settings-pane" id="settings-appearance" hidden>
             <h2>外观</h2>
@@ -418,6 +487,59 @@
                 <option value="system">跟随系统</option>
               </select>
             </label>
+          </section>
+          <section class="settings-pane" id="settings-browser" hidden>
+            <h2>浏览器</h2>
+            <label class="dialog-field">
+              <span>允许域名（每行一个）</span>
+              <textarea id="setting-browser-allow" rows="3" placeholder="example.com"></textarea>
+            </label>
+            <label class="dialog-field">
+              <span>屏蔽域名（每行一个）</span>
+              <textarea id="setting-browser-block" rows="2" placeholder="evil.test"></textarea>
+            </label>
+            <label class="dialog-field">
+              <span>Chrome/Edge CDP 调试端口</span>
+              <input id="setting-cdp-endpoint" type="text" placeholder="127.0.0.1:9222" />
+            </label>
+            <div class="row gap">
+              <button type="button" class="btn" id="btn-cdp-probe">检测连接</button>
+              <button type="button" class="btn ghost" id="btn-cdp-disconnect">断开</button>
+            </div>
+            <p class="muted settings-note" id="cdp-status">未连接</p>
+            <ul id="cdp-tabs" class="auto-list"></ul>
+            <p class="muted settings-note" id="cdp-hint"></p>
+          </section>
+          <section class="settings-pane" id="settings-voice" hidden>
+            <h2>语音</h2>
+            <label class="dialog-field">
+              <span>转写后端</span>
+              <select id="setting-voice-backend">
+                <option value="openai">OpenAI 兼容 /audio/transcriptions</option>
+                <option value="browser">浏览器原生 SpeechRecognition</option>
+              </select>
+            </label>
+            <label class="dialog-field">
+              <span>转写 Base URL（可留空以复用供应商）</span>
+              <input id="setting-voice-base-url" type="text" placeholder="https://api.openai.com/v1" />
+            </label>
+            <label class="dialog-field">
+              <span>转写模型</span>
+              <input id="setting-voice-model" type="text" placeholder="whisper-1" />
+            </label>
+            <label class="dialog-field">
+              <span>转写 API Key（脱敏展示，留空不修改）</span>
+              <input id="setting-voice-api-key" type="password" placeholder="留空表示不修改" autocomplete="off" />
+            </label>
+            <label class="dialog-field row gap">
+              <input id="setting-voice-use-provider" type="checkbox" checked />
+              <span>复用现有供应商凭证</span>
+            </label>
+            <label class="dialog-field row gap">
+              <input id="setting-voice-browser-fallback" type="checkbox" checked />
+              <span>可用时启用浏览器 SpeechRecognition 兜底</span>
+            </label>
+            <p class="muted settings-note">无麦克风权限或未配置接口时，会在应用内轻提示并引导到本页。</p>
           </section>
           <section class="settings-pane" id="settings-connection" hidden>
             <h2>连接 · 控制这台电脑</h2>

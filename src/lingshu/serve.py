@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from lingshu.attachments import is_valid_attachment_id, load_attachment, store_attachment
 from lingshu.hub import LingshuHub, PairLockedError, local_ipv4
 from lingshu.resources import get_desktop_ui_dir
-from lingshu import serve_phase2a
+from lingshu import serve_phase2a, serve_phase2b
 
 _MAX_BODY = 1_000_000
 _MAX_ATTACHMENT_BODY = 15_000_000
@@ -147,6 +147,9 @@ class Handler(BaseHTTPRequestHandler):
         # Phase 2A：终端/Skills/MCP/插件/git info（含带 thread_id 的 workspace）
         if serve_phase2a.handle_get(self, path, qs):
             return
+        # Phase 2B：定时任务/目标/浏览器/语音
+        if serve_phase2b.handle_get(self, path, qs):
+            return
         if path == "/v1/projects":
             self._json(200, hub.list_projects())
             return
@@ -232,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(201, meta)
                 return
             if serve_phase2a.handle_post(self, path, body):
+                return
+            if serve_phase2b.handle_post(self, path, body):
                 return
             if path.startswith("/v1/threads/") and path.endswith("/sidechat/messages"):
                 tid = path.split("/")[3]
@@ -368,11 +373,23 @@ class Handler(BaseHTTPRequestHandler):
                         self._json(400, {"error": "default_terminal 必须是字符串"})
                         return
                     self.server.hub.set_default_terminal(shell)
+                if "auto_review_rules" in body:
+                    rules = body.get("auto_review_rules")
+                    if not isinstance(rules, str):
+                        self._json(400, {"error": "auto_review_rules 必须是字符串"})
+                        return
+                    self.server.hub.set_auto_review_rules(rules)
+                if "voice" in body and isinstance(body.get("voice"), dict):
+                    self.server.hub.update_voice_settings(body["voice"])
+                if "browser" in body and isinstance(body.get("browser"), dict):
+                    self.server.hub.update_browser_settings(body["browser"])
                 self._json(200, self.server.hub.status())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})
             return
         if serve_phase2a.handle_patch(self, path, body):
+            return
+        if serve_phase2b.handle_patch(self, path, body):
             return
         if path.startswith("/v1/threads/") and "/queue/" in path:
             parts = path.split("/")
@@ -420,6 +437,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(404, {"error": "对象不存在"})
                 return
         if serve_phase2a.handle_delete(self, path, qs):
+            return
+        if serve_phase2b.handle_delete(self, path, qs):
             return
         self._json(404, {"error": "未知接口"})
 

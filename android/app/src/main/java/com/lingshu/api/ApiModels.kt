@@ -25,7 +25,9 @@ data class StatusResponse(
     @SerializedName("has_api_key") val hasApiKey: Boolean,
     @SerializedName("thread_count") val threadCount: Int,
     @SerializedName("device_count") val deviceCount: Int,
-    val host: String
+    val host: String,
+    @SerializedName("approval_mode") val approvalMode: String = "ask",
+    @SerializedName("approval_mode_help") val approvalModeHelp: String = ""
 )
 
 // 排队消息
@@ -33,6 +35,28 @@ data class QueuedMessage(
     val id: String,
     val text: String = "",
     @SerializedName("created_at") val createdAt: Double = 0.0
+)
+
+// 目标状态（Phase 2B）
+data class GoalInfo(
+    val description: String = "",
+    val acceptance: String = "",
+    @SerializedName("max_rounds") val maxRounds: Int = 5,
+    val round: Int = 0,
+    val status: String = "running",
+    @SerializedName("status_label") val statusLabel: String = "",
+    val active: Boolean = false
+)
+
+data class GoalResponse(
+    val goal: GoalInfo? = null
+)
+
+data class GoalActionRequest(
+    val action: String,
+    val description: String? = null,
+    val acceptance: String? = null,
+    @SerializedName("max_rounds") val maxRounds: Int? = null
 )
 
 // 会话摘要
@@ -43,7 +67,8 @@ data class ThreadSummary(
     @SerializedName("created_at") val createdAt: Double,
     @SerializedName("event_count") val eventCount: Int,
     val queue: List<QueuedMessage> = emptyList(),
-    @SerializedName("plan_mode") val planMode: Boolean = false
+    @SerializedName("plan_mode") val planMode: Boolean = false,
+    val goal: GoalInfo? = null
 )
 
 // 会话列表响应
@@ -88,7 +113,8 @@ data class ThreadDetail(
     val truncated: Boolean = false,
     @SerializedName("truncated_before_id") val truncatedBeforeId: Int = 0,
     val queue: List<QueuedMessage> = emptyList(),
-    @SerializedName("plan_mode") val planMode: Boolean = false
+    @SerializedName("plan_mode") val planMode: Boolean = false,
+    val goal: GoalInfo? = null
 )
 
 // 审批信息
@@ -105,6 +131,11 @@ data class ResolveApprovalRequest(
 // 模型切换请求
 data class SetModelRequest(
     val model: String
+)
+
+// 审批模式切换
+data class SetApprovalModeRequest(
+    @SerializedName("approval_mode") val approvalMode: String
 )
 
 // 计划模式开关

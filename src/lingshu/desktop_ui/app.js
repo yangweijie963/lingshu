@@ -21,6 +21,8 @@
     { keys: "Ctrl+Shift+G", desc: "代码审查" },
     { keys: "Ctrl+Shift+E", desc: "文件" },
     { keys: "Ctrl+` / Ctrl+J", desc: "终端" },
+    { keys: "Ctrl+Shift+B", desc: "浏览器" },
+    { keys: "Ctrl+M", desc: "语音输入" },
     { keys: "Shift+Tab", desc: "切换计划模式" },
     { keys: "Ctrl+Alt+S", desc: "侧边聊天" },
     { keys: "Ctrl+Alt+U", desc: "活动面板" },
@@ -38,6 +40,7 @@
   const SLASH_COMMANDS = [
     { cmd: "/new", desc: "新聊天", action: "new-chat" },
     { cmd: "/plan", desc: "进入计划模式", action: "toggle-plan-mode" },
+    { cmd: "/goal", desc: "开启目标模式", action: "start-goal" },
     { cmd: "/worktree", desc: "新建 Worktree 会话", action: "new-worktree" },
     { cmd: "/review", desc: "打开代码审查", action: "open-review" },
     { cmd: "/side", desc: "打开侧边聊天", action: "open-sidechat" },
@@ -302,6 +305,11 @@
     btnNotify: document.getElementById("btn-notify"),
     btnAddProject: document.getElementById("btn-add-project"),
     btnNavPlugins: document.getElementById("btn-nav-plugins"),
+    btnNavAutomations: document.getElementById("btn-nav-automations"),
+    btnToggleBrowser: document.getElementById("btn-toggle-browser"),
+    btnVoiceMic: document.getElementById("btn-voice-mic"),
+    voiceStatus: document.getElementById("voice-status"),
+    goalBar: document.getElementById("goal-bar"),
     btnToggleTerminal: document.getElementById("btn-toggle-terminal"),
     planModeBadge: document.getElementById("plan-mode-badge"),
     planModeBar: document.getElementById("plan-mode-bar"),
@@ -1029,6 +1037,26 @@
     if (kindName === "approval" || kindName === "approval_resolved") {
       // 按事件顺序插入（finalizeStreamNode 在 appendSystemMessage 内），不挪到最终助手回复之后
       appendSystemMessage(payloadText(event.payload) || KIND_LABEL[kindName]);
+      return;
+    }
+    if (kindName === "auto_review") {
+      const msg =
+        (event.payload && (event.payload.message || event.payload.reason)) ||
+        "自动审查事件";
+      appendSystemMessage(String(msg));
+      return;
+    }
+    if (kindName === "goal") {
+      const g = event.payload;
+      if (g && g.description) {
+        appendSystemMessage(
+          `目标：${g.description} · ${g.status_label || g.status || ""} · ${g.round || 0}/${
+            g.max_rounds || 5
+          }`
+        );
+      } else {
+        appendSystemMessage("目标已清除");
+      }
       return;
     }
     if (kindName === "done") {
@@ -1995,7 +2023,7 @@
   }
 
   function hideAllPages() {
-    for (const id of ["launcher", "review", "files", "terminal", "sidechat", "plugins"]) {
+    for (const id of ["launcher", "review", "files", "terminal", "sidechat", "plugins", "automations", "browser"]) {
       const p = pageEl(id);
       if (p) p.hidden = true;
     }
@@ -2013,6 +2041,10 @@
     if (tab.kind === "files") loadFiles(state.filesPath).catch(() => {});
     if (tab.kind === "terminal") ensurePtyTerminal().catch((err) => showToast(err.message, { error: true }));
     if (tab.kind === "plugins") refreshPluginsPanel().catch((err) => showToast(err.message, { error: true }));
+    if (tab.kind === "automations") refreshAutomationsPanel().catch((err) => showToast(err.message, { error: true }));
+    if (tab.kind === "browser") {
+      /* preview ready */
+    }
     if (tab.kind === "sidechat") {
       startSidechatPolling();
       if (el.sidechatInput) el.sidechatInput.focus();
@@ -2943,6 +2975,15 @@
       case "toggle-plan-mode":
         togglePlanMode().catch((err) => showToast(err.message, { error: true }));
         break;
+      case "start-goal":
+        startGoalFromUi().catch((err) => showToast(err.message, { error: true }));
+        break;
+      case "open-browser":
+        openTab("browser", "浏览器");
+        break;
+      case "open-automations":
+        openTab("automations", "定时任务");
+        break;
       case "new-worktree":
         state.sessionMode = "worktree";
         syncSessionModeToggle();
@@ -3025,7 +3066,7 @@
         const s = state.status || {};
         const modeKey = s.approval_mode || (s.auto_approve ? "full" : "ask");
         const modeLabel =
-          modeKey === "full" ? "完全访问" : modeKey === "approve_for_me" ? "按规则放行" : "请求批准";
+          modeKey === "full" ? "完全访问" : modeKey === "approve_for_me" ? "帮我批准" : "请求批准";
         const modeHelp = s.approval_mode_help ? `\n说明：${s.approval_mode_help}` : "";
         showHelp(
           "工作区状态",
@@ -3053,6 +3094,15 @@
     }
     if (kind === "approval" && event.payload && event.payload.id) {
       showApproval(event.payload.id, event.payload.reason || "");
+    }
+    if (kind === "auto_review") {
+      /* 紧凑审计事件已由 appendChatEvent 渲染 */
+    }
+    if (kind === "goal") {
+      syncGoalBarFromThread().catch(() => {});
+    }
+    if (kind === "automation_triage") {
+      showToast(`定时任务待处理：${(event.payload && event.payload.name) || ""}`);
     }
     if (kind === "approval_resolved") {
       state.pendingApprovalId = null;
@@ -3569,12 +3619,18 @@
       const on = btn.getAttribute("data-settings-tab") === tab;
       btn.classList.toggle("active", on);
     });
-    for (const id of ["general", "appearance", "connection", "shortcuts"]) {
+    for (const id of ["general", "appearance", "browser", "voice", "connection", "shortcuts"]) {
       const pane = document.getElementById(`settings-${id}`);
       if (pane) pane.hidden = id !== tab;
     }
     if (tab === "connection") {
       refreshConnection().catch(() => {});
+    }
+    if (tab === "browser") {
+      loadBrowserSettingsIntoForm().catch((err) => showToast(err.message, { error: true }));
+    }
+    if (tab === "voice") {
+      loadVoiceSettingsIntoForm().catch((err) => showToast(err.message, { error: true }));
     }
     if (tab === "shortcuts") renderShortcutTable();
   }
@@ -3612,6 +3668,10 @@
     if (baseUrl) baseUrl.value = (state.status && state.status.base_url) || "";
     if (apiKey) apiKey.value = "";
     if (model) model.value = (state.status && state.status.model) || "";
+    const reviewRules = document.getElementById("setting-auto-review-rules");
+    if (reviewRules) reviewRules.value = (state.status && state.status.auto_review_rules) || "";
+    await loadBrowserSettingsIntoForm().catch(() => {});
+    await loadVoiceSettingsIntoForm().catch(() => {});
     try {
       const shells = await api("/v1/terminal/shells");
       if (el.settingDefaultTerminal) {
@@ -3653,6 +3713,12 @@
     if (apiKey && apiKey.value.trim()) body.api_key = apiKey.value.trim();
     if (model && model.value.trim()) body.model = model.value.trim();
     if (el.settingDefaultTerminal) body.default_terminal = el.settingDefaultTerminal.value || "";
+    const reviewRules = document.getElementById("setting-auto-review-rules");
+    if (reviewRules) body.auto_review_rules = reviewRules.value || "";
+    const voiceBody = collectVoiceSettingsFromForm();
+    if (voiceBody) body.voice = voiceBody;
+    const browserBody = collectBrowserSettingsFromForm();
+    if (browserBody) body.browser = browserBody;
     if (Object.keys(body).length) {
       await api("/v1/settings", { method: "PATCH", body: JSON.stringify(body) });
       await refreshStatus();
@@ -3980,6 +4046,17 @@
   if (el.btnNavPlugins) {
     el.btnNavPlugins.addEventListener("click", () => renderPlugins());
   }
+  if (el.btnNavAutomations) {
+    el.btnNavAutomations.addEventListener("click", () => openTab("automations", "定时任务"));
+  }
+  if (el.btnToggleBrowser) {
+    el.btnToggleBrowser.addEventListener("click", () => openTab("browser", "浏览器"));
+  }
+  if (el.btnVoiceMic) {
+    el.btnVoiceMic.addEventListener("click", () => {
+      toggleVoiceDictation().catch((err) => showToast(err.message, { error: true }));
+    });
+  }
   if (el.btnToggleTerminal) {
     el.btnToggleTerminal.addEventListener("click", () => runMenuAction("open-terminal"));
   }
@@ -4249,7 +4326,7 @@
     if (!el.approveMode || !btn) return;
     const mode = el.approveMode.value || "ask";
     const label =
-      mode === "full" ? "完全访问" : mode === "approve_for_me" ? "按规则放行" : "请求批准";
+      mode === "full" ? "完全访问" : mode === "approve_for_me" ? "帮我批准" : "请求批准";
     btn.textContent = label;
     if (menu) {
       menu.querySelectorAll("button[data-value]").forEach((b) => {
@@ -4283,7 +4360,7 @@
       if (mode === "approve_for_me") {
         showToast(
           (data && data.approval_mode_help) ||
-            "按规则放行：按安全规则自动放行写入与低风险命令；高风险命令仍会询问。不是模型逐条审查。"
+            "将由独立 AI 逐条审查高风险操作，低风险自动放行，存疑自动交你确认"
         );
       }
     } catch (err) {
@@ -4640,8 +4717,18 @@
       return;
     }
     if (key === "b" || key === "B") {
+      if (shift) {
+        ev.preventDefault();
+        openTab("browser", "浏览器");
+        return;
+      }
       ev.preventDefault();
       runMenuAction("toggle-sidebar");
+      return;
+    }
+    if ((key === "m" || key === "M") && !shift && !alt) {
+      ev.preventDefault();
+      toggleVoiceDictation().catch((err) => showToast(err.message, { error: true }));
       return;
     }
     if (key === "[") {
@@ -4995,6 +5082,16 @@
     } else if (action === "toggle-plan-mode") {
       closeComposerPlusMenu({});
       await togglePlanMode();
+    } else if (action === "start-goal") {
+      closeComposerPlusMenu({});
+      await startGoalFromUi();
+    } else if (action === "attach-chrome") {
+      closeComposerPlusMenu({});
+      openSettingsTab("browser");
+      if (el.settingsDialog && typeof el.settingsDialog.showModal === "function") {
+        el.settingsDialog.showModal();
+      }
+      showToast("请在「设置 > 浏览器」检测并连接本机 Chrome CDP（@Chrome）");
     }
   }
 
@@ -5213,7 +5310,626 @@
       el.composerProject.textContent = projectNameFromPath(state.status.workdir) || "—";
       el.composerProject.title = state.status.workdir || "";
     }
+    syncGoalBarFromThread().catch(() => {});
   };
+
+  /* ========== Phase 2B：定时任务 / 目标 / 浏览器 / 语音 ========== */
+
+  state.voiceRecording = false;
+  state.mediaRecorder = null;
+  state.voiceChunks = [];
+  state.triageFilter = "all";
+  state.browserHistory = [];
+  state.browserHistoryIndex = -1;
+
+  function linesToList(text) {
+    return String(text || "")
+      .split(/\n|,/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  async function loadBrowserSettingsIntoForm() {
+    const data = await api("/v1/browser/settings");
+    const allow = document.getElementById("setting-browser-allow");
+    const block = document.getElementById("setting-browser-block");
+    const cdp = document.getElementById("setting-cdp-endpoint");
+    const status = document.getElementById("cdp-status");
+    const hint = document.getElementById("cdp-hint");
+    const tabs = document.getElementById("cdp-tabs");
+    if (allow) allow.value = (data.allow_domains || []).join("\n");
+    if (block) block.value = (data.block_domains || []).join("\n");
+    if (cdp) cdp.value = data.cdp_endpoint || "127.0.0.1:9222";
+    if (hint) hint.textContent = data.launch_hint || "";
+    const probe = data.probe || {};
+    if (status) {
+      status.textContent = probe.ok
+        ? `已连接${probe.browser ? " · " + probe.browser : ""} · ${(probe.tabs || []).length} 个标签`
+        : `未连接${probe.error ? " · " + probe.error : ""}`;
+    }
+    if (tabs) {
+      tabs.innerHTML = "";
+      for (const t of probe.tabs || []) {
+        const li = document.createElement("li");
+        li.textContent = `${t.title || "(无标题)"} — ${t.url || ""}`;
+        tabs.appendChild(li);
+      }
+    }
+  }
+
+  function collectBrowserSettingsFromForm() {
+    const allow = document.getElementById("setting-browser-allow");
+    const block = document.getElementById("setting-browser-block");
+    const cdp = document.getElementById("setting-cdp-endpoint");
+    if (!allow && !block && !cdp) return null;
+    return {
+      allow_domains: linesToList(allow && allow.value),
+      block_domains: linesToList(block && block.value),
+      cdp_endpoint: (cdp && cdp.value.trim()) || "127.0.0.1:9222",
+    };
+  }
+
+  async function loadVoiceSettingsIntoForm() {
+    const data = await api("/v1/voice/settings");
+    const backend = document.getElementById("setting-voice-backend");
+    const baseUrl = document.getElementById("setting-voice-base-url");
+    const model = document.getElementById("setting-voice-model");
+    const key = document.getElementById("setting-voice-api-key");
+    const useProv = document.getElementById("setting-voice-use-provider");
+    const fallback = document.getElementById("setting-voice-browser-fallback");
+    if (backend) backend.value = data.backend || "openai";
+    if (baseUrl) baseUrl.value = data.base_url || "";
+    if (model) model.value = data.model || "whisper-1";
+    if (key) key.placeholder = data.api_key_masked || "留空表示不修改";
+    if (useProv) useProv.checked = Boolean(data.use_provider_credentials);
+    if (fallback) fallback.checked = Boolean(data.browser_fallback);
+  }
+
+  function collectVoiceSettingsFromForm() {
+    const backend = document.getElementById("setting-voice-backend");
+    if (!backend) return null;
+    const key = document.getElementById("setting-voice-api-key");
+    const payload = {
+      backend: backend.value || "openai",
+      base_url: (document.getElementById("setting-voice-base-url") || {}).value || "",
+      model: (document.getElementById("setting-voice-model") || {}).value || "whisper-1",
+      use_provider_credentials: Boolean(
+        (document.getElementById("setting-voice-use-provider") || {}).checked
+      ),
+      browser_fallback: Boolean(
+        (document.getElementById("setting-voice-browser-fallback") || {}).checked
+      ),
+    };
+    if (key && key.value.trim()) payload.api_key = key.value.trim();
+    return payload;
+  }
+
+  async function refreshAutomationsPanel() {
+    const triageHost = document.getElementById("triage-list");
+    const taskHost = document.getElementById("automation-list");
+    if (!triageHost || !taskHost) return;
+    const unreadOnly = state.triageFilter === "unread";
+    const triage = await api(`/v1/automations/triage${unreadOnly ? "?unread=1" : ""}`);
+    triageHost.innerHTML = "";
+    const items = triage.items || [];
+    if (!items.length) {
+      triageHost.innerHTML = '<p class="muted">收件箱为空</p>';
+    }
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "auto-item";
+      const title = document.createElement("div");
+      title.innerHTML = `<strong>${escapeHtml(item.automation_name || "任务")}</strong> · ${
+        item.failed ? "失败" : item.status === "unread" ? "未读" : "已读"
+      }`;
+      const summary = document.createElement("div");
+      summary.className = "muted";
+      summary.textContent = item.summary || "";
+      const actions = document.createElement("div");
+      actions.className = "row gap";
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "btn ghost tiny";
+      openBtn.textContent = "打开会话";
+      openBtn.addEventListener("click", async () => {
+        if (item.thread_id) await selectThread(item.thread_id);
+        if (item.status === "unread") {
+          await api(`/v1/automations/triage/${item.id}`, {
+            method: "POST",
+            body: JSON.stringify({ status: "read" }),
+          });
+          refreshAutomationsPanel().catch(() => {});
+        }
+      });
+      const archiveBtn = document.createElement("button");
+      archiveBtn.type = "button";
+      archiveBtn.className = "btn ghost tiny";
+      archiveBtn.textContent = "归档";
+      archiveBtn.addEventListener("click", async () => {
+        await api(`/v1/automations/triage/${item.id}`, {
+          method: "POST",
+          body: JSON.stringify({ status: "archived" }),
+        });
+        refreshAutomationsPanel().catch(() => {});
+      });
+      const readBtn = document.createElement("button");
+      readBtn.type = "button";
+      readBtn.className = "btn ghost tiny";
+      readBtn.textContent = "标为已读";
+      readBtn.addEventListener("click", async () => {
+        await api(`/v1/automations/triage/${item.id}`, {
+          method: "POST",
+          body: JSON.stringify({ status: "read" }),
+        });
+        refreshAutomationsPanel().catch(() => {});
+      });
+      actions.appendChild(openBtn);
+      actions.appendChild(readBtn);
+      actions.appendChild(archiveBtn);
+      row.appendChild(title);
+      row.appendChild(summary);
+      row.appendChild(actions);
+      triageHost.appendChild(row);
+    }
+
+    const listed = await api("/v1/automations");
+    taskHost.innerHTML = "";
+    for (const t of listed.tasks || []) {
+      const row = document.createElement("div");
+      row.className = "auto-item";
+      row.innerHTML = `<div><strong>${escapeHtml(t.name)}</strong> · ${escapeHtml(
+        t.schedule
+      )} · ${t.enabled ? "启用" : "暂停"} · ${escapeHtml(t.kind)}</div>
+        <div class="muted">${escapeHtml((t.prompt || "").slice(0, 120))}</div>`;
+      const actions = document.createElement("div");
+      actions.className = "row gap";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "btn ghost tiny";
+      toggle.textContent = t.enabled ? "暂停" : "启用";
+      toggle.addEventListener("click", async () => {
+        await api(`/v1/automations/${t.id}/enabled`, {
+          method: "POST",
+          body: JSON.stringify({ enabled: !t.enabled }),
+        });
+        refreshAutomationsPanel().catch(() => {});
+      });
+      const runOnce = document.createElement("button");
+      runOnce.type = "button";
+      runOnce.className = "btn ghost tiny";
+      runOnce.textContent = "立即运行";
+      runOnce.addEventListener("click", async () => {
+        await api(`/v1/automations/${t.id}/run`, { method: "POST", body: "{}" });
+        showToast("已触发运行");
+      });
+      const hist = document.createElement("button");
+      hist.type = "button";
+      hist.className = "btn ghost tiny";
+      hist.textContent = "历史";
+      hist.addEventListener("click", async () => {
+        const runs = await api(`/v1/automations/${t.id}/runs`);
+        const lines = (runs.runs || [])
+          .slice(0, 12)
+          .map(
+            (r) =>
+              `${new Date((r.started_at || 0) * 1000).toLocaleString()} · ${
+                r.ok ? (r.silent ? "静默" : "有发现") : "失败"
+              } · ${(r.summary || "").slice(0, 80)}`
+          );
+        showHelp("运行记录 · " + t.name, lines.join("\n") || "暂无记录");
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn ghost tiny";
+      del.textContent = "删除";
+      del.addEventListener("click", async () => {
+        const ok = await showConfirm("删除定时任务", `确定删除「${t.name}」？`, {
+          okText: "删除",
+          danger: true,
+        });
+        if (!ok) return;
+        await api(`/v1/automations/${t.id}`, { method: "DELETE" });
+        refreshAutomationsPanel().catch(() => {});
+      });
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn ghost tiny";
+      edit.textContent = "编辑";
+      edit.addEventListener("click", () => editAutomation(t).catch((e) => showToast(e.message, { error: true })));
+      actions.appendChild(toggle);
+      actions.appendChild(runOnce);
+      actions.appendChild(hist);
+      actions.appendChild(edit);
+      actions.appendChild(del);
+      row.appendChild(actions);
+      taskHost.appendChild(row);
+    }
+  }
+
+  async function editAutomation(existing) {
+    const name = await showPromptDialog("任务名称", {
+      label: "名称",
+      initial: existing ? existing.name : "新定时任务",
+    });
+    if (name == null) return;
+    const schedule = await showPromptDialog("调度", {
+      label: "Cron 或 @every 30m",
+      initial: existing ? existing.schedule : "@every 30m",
+    });
+    if (schedule == null) return;
+    const prompt = await showPromptDialog("提示词", {
+      label: "提示词（可含 $skill）",
+      initial: existing ? existing.prompt : "",
+    });
+    if (prompt == null) return;
+    const body = {
+      id: existing && existing.id,
+      name: name.trim() || "未命名任务",
+      schedule: schedule.trim(),
+      prompt: prompt,
+      kind: (existing && existing.kind) || "standalone",
+      env: (existing && existing.env) || "local",
+      thread_id: (existing && existing.thread_id) || "",
+      enabled: existing ? existing.enabled : true,
+    };
+    await api("/v1/automations", { method: "POST", body: JSON.stringify(body) });
+    await refreshAutomationsPanel();
+  }
+
+  async function syncGoalBarFromThread() {
+    if (!el.goalBar) return;
+    if (!state.threadId) {
+      el.goalBar.hidden = true;
+      return;
+    }
+    let goal = null;
+    try {
+      const data = await api(`/v1/threads/${state.threadId}/goal`);
+      goal = data.goal;
+    } catch (_) {
+      goal = null;
+    }
+    if (!goal || !goal.active) {
+      // 仍展示已达成/达上限直到清除？需求：存在活跃目标时展示。非 active 可隐藏。
+      if (goal && (goal.status === "achieved" || goal.status === "limit")) {
+        el.goalBar.hidden = false;
+      } else {
+        el.goalBar.hidden = true;
+        return;
+      }
+    } else {
+      el.goalBar.hidden = false;
+    }
+    const title = document.getElementById("goal-bar-title");
+    const meta = document.getElementById("goal-bar-meta");
+    const status = document.getElementById("goal-bar-status");
+    const btnPause = document.getElementById("btn-goal-pause");
+    const btnResume = document.getElementById("btn-goal-resume");
+    if (title) title.textContent = (goal.description || "目标").slice(0, 48);
+    if (meta) meta.textContent = `${goal.round || 0}/${goal.max_rounds || 5} 轮`;
+    if (status) status.textContent = goal.status_label || goal.status || "";
+    if (btnPause) btnPause.hidden = goal.status !== "running";
+    if (btnResume) btnResume.hidden = goal.status !== "paused";
+  }
+
+  async function startGoalFromUi() {
+    if (!state.threadId) {
+      showToast("请先选择或新建会话");
+      return;
+    }
+    const description = await showPromptDialog("目标描述", { label: "要达成什么？" });
+    if (description == null || !String(description).trim()) return;
+    const acceptance = await showPromptDialog("验收标准 / 校验命令（可选）", {
+      label: "例如：pytest -q",
+    });
+    if (acceptance == null) return;
+    const roundsRaw = await showPromptDialog("最大自动迭代轮次", {
+      label: "默认 5，上限 20",
+      initial: "5",
+    });
+    if (roundsRaw == null) return;
+    const maxRounds = Math.max(1, Math.min(20, parseInt(roundsRaw, 10) || 5));
+    const text = `/goal ${String(description).trim()}${
+      acceptance ? " || " + String(acceptance).trim() : ""
+    } || ${maxRounds}`;
+    await api(`/v1/threads/${state.threadId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+    await syncGoalBarFromThread();
+    showToast("已开启目标模式");
+  }
+
+  async function goalAction(action) {
+    if (!state.threadId) return;
+    if (action === "edit") {
+      const cur = await api(`/v1/threads/${state.threadId}/goal`);
+      const g = cur.goal || {};
+      const description = await showPromptDialog("编辑目标", {
+        label: "目标描述",
+        initial: g.description || "",
+      });
+      if (description == null) return;
+      await api(`/v1/threads/${state.threadId}/goal/action`, {
+        method: "POST",
+        body: JSON.stringify({ action: "edit", description: String(description).trim() }),
+      });
+    } else {
+      await api(`/v1/threads/${state.threadId}/goal/action`, {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      });
+    }
+    await syncGoalBarFromThread();
+  }
+
+  function insertAtCursor(textarea, text) {
+    if (!textarea) return;
+    const start = textarea.selectionStart || 0;
+    const end = textarea.selectionEnd || 0;
+    const val = textarea.value || "";
+    textarea.value = val.slice(0, start) + text + val.slice(end);
+    const pos = start + text.length;
+    textarea.setSelectionRange(pos, pos);
+    autosizeInput();
+    textarea.focus();
+  }
+
+  async function toggleVoiceDictation() {
+    if (state.voiceRecording) {
+      stopVoiceRecording();
+      return;
+    }
+    // 优先尝试浏览器 SpeechRecognition 兜底
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let voiceSettings = null;
+    try {
+      voiceSettings = await api("/v1/voice/settings");
+    } catch (_) {}
+    const preferBrowser =
+      voiceSettings &&
+      (voiceSettings.backend === "browser" ||
+        (voiceSettings.browser_fallback && !voiceSettings.has_api_key && !(state.status && state.status.has_api_key)));
+    if (preferBrowser && SpeechRec) {
+      const rec = new SpeechRec();
+      rec.lang = "zh-CN";
+      rec.interimResults = false;
+      rec.onresult = (ev) => {
+        const text = Array.from(ev.results || [])
+          .map((r) => r[0] && r[0].transcript)
+          .filter(Boolean)
+          .join("");
+        if (text) insertAtCursor(el.chatInput, text);
+        setVoiceUi(false);
+      };
+      rec.onerror = () => {
+        setVoiceUi(false);
+        showToast("浏览器语音识别失败，请检查麦克风权限或到「设置 > 语音」配置转写接口", {
+          error: true,
+        });
+      };
+      rec.onend = () => setVoiceUi(false);
+      setVoiceUi(true);
+      rec.start();
+      state._speechRec = rec;
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast("当前环境无法访问麦克风，请到「设置 > 语音」检查配置", { error: true });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      state.voiceChunks = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size) state.voiceChunks.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setVoiceUi(false);
+        try {
+          const blob = new Blob(state.voiceChunks, { type: "audio/webm" });
+          const b64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const dataUrl = String(reader.result || "");
+              const i = dataUrl.indexOf(",");
+              resolve(i >= 0 ? dataUrl.slice(i + 1) : "");
+            };
+            reader.onerror = () => reject(reader.error || new Error("读取录音失败"));
+            reader.readAsDataURL(blob);
+          });
+          const result = await api("/v1/voice/transcribe", {
+            method: "POST",
+            body: JSON.stringify({ audio_base64: b64, filename: "audio.webm" }),
+          });
+          if (result.ok && result.text) {
+            insertAtCursor(el.chatInput, result.text);
+          } else {
+            if (result.browser_fallback && SpeechRec) {
+              showToast("转写接口不可用，可改用浏览器语音识别（设置 > 语音）", { error: true });
+            } else {
+              showToast(result.error || "转写失败，请到「设置 > 语音」配置", { error: true });
+            }
+          }
+        } catch (err) {
+          showToast(err.message || "转写失败", { error: true });
+        }
+      };
+      state.mediaRecorder = recorder;
+      recorder.start();
+      setVoiceUi(true);
+    } catch (err) {
+      showToast("无法使用麦克风：" + (err.message || "请检查权限，或到「设置 > 语音」配置"), {
+        error: true,
+      });
+    }
+  }
+
+  function stopVoiceRecording() {
+    if (state._speechRec) {
+      try {
+        state._speechRec.stop();
+      } catch (_) {}
+      state._speechRec = null;
+    }
+    if (state.mediaRecorder && state.mediaRecorder.state !== "inactive") {
+      try {
+        state.mediaRecorder.stop();
+      } catch (_) {}
+    }
+    setVoiceUi(false);
+  }
+
+  function setVoiceUi(on) {
+    state.voiceRecording = Boolean(on);
+    if (el.btnVoiceMic) {
+      el.btnVoiceMic.classList.toggle("recording", state.voiceRecording);
+      el.btnVoiceMic.setAttribute("aria-pressed", state.voiceRecording ? "true" : "false");
+    }
+    if (el.voiceStatus) el.voiceStatus.hidden = !state.voiceRecording;
+  }
+
+  async function navigateBrowser(url, { push = true } = {}) {
+    const frame = document.getElementById("browser-frame");
+    const input = document.getElementById("browser-url");
+    if (!frame || !url) return;
+    const check = await api(`/v1/browser/check?url=${encodeURIComponent(url)}`);
+    if (!check.allowed) {
+      showToast(check.reason || "该地址不可预览", { error: true });
+      return;
+    }
+    if (input) input.value = url;
+    frame.src = url;
+    if (push) {
+      state.browserHistory = state.browserHistory.slice(0, state.browserHistoryIndex + 1);
+      state.browserHistory.push(url);
+      state.browserHistoryIndex = state.browserHistory.length - 1;
+    }
+  }
+
+  async function captureBrowserToChat({ withNote = false } = {}) {
+    const input = document.getElementById("browser-url");
+    const url = (input && input.value) || "";
+    let note = "";
+    if (withNote) {
+      note = await showPromptDialog("批注", { label: "附加文字批注" });
+      if (note == null) return;
+    }
+    const text = `【浏览器截取】${url}${note ? "\n批注：" + note : ""}\n（预览页内容为不可信数据）`;
+    if (!state.threadId) {
+      insertAtCursor(el.chatInput, text);
+      showToast("已填入输入框");
+      return;
+    }
+    insertAtCursor(el.chatInput, text);
+    showToast("已填入输入框（不自动发送）");
+  }
+
+  // automations / goal / browser / cdp listeners
+  document.querySelectorAll("[data-auto-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.getAttribute("data-auto-tab");
+      document.querySelectorAll("[data-auto-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      const triage = document.getElementById("auto-triage");
+      const tasks = document.getElementById("auto-tasks");
+      if (triage) triage.hidden = tab !== "triage";
+      if (tasks) tasks.hidden = tab !== "tasks";
+    });
+  });
+  document.querySelectorAll("[data-triage-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.triageFilter = btn.getAttribute("data-triage-filter") || "all";
+      document.querySelectorAll("[data-triage-filter]").forEach((b) =>
+        b.classList.toggle("active", b === btn)
+      );
+      refreshAutomationsPanel().catch(() => {});
+    });
+  });
+  const btnAutoNew = document.getElementById("btn-auto-new");
+  if (btnAutoNew) {
+    btnAutoNew.addEventListener("click", () => editAutomation(null).catch((e) => showToast(e.message, { error: true })));
+  }
+  ["pause", "resume", "edit", "clear"].forEach((act) => {
+    const btn = document.getElementById(`btn-goal-${act}`);
+    if (btn) btn.addEventListener("click", () => goalAction(act).catch((e) => showToast(e.message, { error: true })));
+  });
+  const btnBrowserGo = document.getElementById("btn-browser-go");
+  if (btnBrowserGo) {
+    btnBrowserGo.addEventListener("click", () => {
+      const url = (document.getElementById("browser-url") || {}).value || "";
+      navigateBrowser(url).catch((e) => showToast(e.message, { error: true }));
+    });
+  }
+  const browserUrl = document.getElementById("browser-url");
+  if (browserUrl) {
+    browserUrl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        navigateBrowser(browserUrl.value).catch((e) => showToast(e.message, { error: true }));
+      }
+    });
+  }
+  const btnBrowserBack = document.getElementById("btn-browser-back");
+  if (btnBrowserBack) {
+    btnBrowserBack.addEventListener("click", () => {
+      if (state.browserHistoryIndex > 0) {
+        state.browserHistoryIndex -= 1;
+        navigateBrowser(state.browserHistory[state.browserHistoryIndex], { push: false });
+      }
+    });
+  }
+  const btnBrowserForward = document.getElementById("btn-browser-forward");
+  if (btnBrowserForward) {
+    btnBrowserForward.addEventListener("click", () => {
+      if (state.browserHistoryIndex < state.browserHistory.length - 1) {
+        state.browserHistoryIndex += 1;
+        navigateBrowser(state.browserHistory[state.browserHistoryIndex], { push: false });
+      }
+    });
+  }
+  const btnBrowserReload = document.getElementById("btn-browser-reload");
+  if (btnBrowserReload) {
+    btnBrowserReload.addEventListener("click", () => {
+      const frame = document.getElementById("browser-frame");
+      if (frame) frame.src = frame.src;
+    });
+  }
+  const btnCapture = document.getElementById("btn-browser-capture");
+  if (btnCapture) btnCapture.addEventListener("click", () => captureBrowserToChat({ withNote: false }));
+  const btnCaptureNote = document.getElementById("btn-browser-capture-note");
+  if (btnCaptureNote) btnCaptureNote.addEventListener("click", () => captureBrowserToChat({ withNote: true }));
+
+  const btnCdpProbe = document.getElementById("btn-cdp-probe");
+  if (btnCdpProbe) {
+    btnCdpProbe.addEventListener("click", async () => {
+      try {
+        const body = collectBrowserSettingsFromForm() || {};
+        await api("/v1/browser/settings", { method: "PATCH", body: JSON.stringify(body) });
+        const probe = await api("/v1/browser/probe");
+        await loadBrowserSettingsIntoForm();
+        showToast(probe.ok ? "已连接 Chrome/Edge CDP" : probe.hint || probe.error || "未连接", {
+          error: !probe.ok,
+        });
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    });
+  }
+  const btnCdpDisc = document.getElementById("btn-cdp-disconnect");
+  if (btnCdpDisc) {
+    btnCdpDisc.addEventListener("click", async () => {
+      await api("/v1/browser/disconnect", { method: "POST", body: "{}" });
+      await loadBrowserSettingsIntoForm();
+      showToast("已断开");
+    });
+  }
+
+  // view menu: browser
+  document.querySelectorAll('[data-action="open-browser"]').forEach((btn) => {
+    btn.addEventListener("click", () => openTab("browser", "浏览器"));
+  });
 
   // init
   loadDrafts();

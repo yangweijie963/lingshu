@@ -57,6 +57,9 @@ class SessionDetailViewModel(
 
     private val _planActionBusy = MutableStateFlow(false)
     val planActionBusy: StateFlow<Boolean> = _planActionBusy
+
+    private val _goal = MutableStateFlow<com.lingshu.ui.util.GoalMode.GoalUi?>(null)
+    val goal: StateFlow<com.lingshu.ui.util.GoalMode.GoalUi?> = _goal
     
     private var isObservingEvents = false
 
@@ -85,6 +88,7 @@ class SessionDetailViewModel(
                 _threadStatus.value = detail.status
                 _queue.value = detail.queue
                 applyPlanState(detail.planMode, detail.events)
+                applyGoalFromDetail(detail.goal)
                 _uiState.value = DetailUiState.Success(detail)
                 _sessionGone.value = false
                 if (detail.truncated) {
@@ -239,6 +243,7 @@ class SessionDetailViewModel(
                         val allEvents = (currentEvents + displayNew).distinctBy { it.id }
                             .sortedBy { it.id }
                         _events.value = allEvents
+                        applyGoalFromEvents(newEvents)
 
                         if (control.shouldReloadThread) {
                             // 对齐服务端最终 status / queue / approvals（done/error/interrupted）
@@ -247,6 +252,7 @@ class SessionDetailViewModel(
                                 _queue.value = detail.queue
                                 _pendingApprovals.value = detail.approvals
                                 applyPlanState(detail.planMode, allEvents)
+                                applyGoalFromDetail(detail.goal)
                                 val current = (_uiState.value as? DetailUiState.Success)?.detail
                                 if (current != null) {
                                     _uiState.value = DetailUiState.Success(
@@ -255,7 +261,8 @@ class SessionDetailViewModel(
                                             events = allEvents,
                                             approvals = detail.approvals,
                                             queue = detail.queue,
-                                            planMode = detail.planMode
+                                            planMode = detail.planMode,
+                                            goal = detail.goal
                                         )
                                     )
                                 }
@@ -329,11 +336,52 @@ class SessionDetailViewModel(
         if (!summary.planMode) {
             _pendingPlanEventId.value = null
         }
+        applyGoalFromDetail(summary.goal)
     }
 
     private fun applyPlanState(planMode: Boolean, events: List<ThreadEvent>) {
         _planMode.value = planMode
         _pendingPlanEventId.value = PlanMode.pendingPlanEventId(events, planMode)
+    }
+
+    private fun applyGoalFromDetail(goal: com.lingshu.api.GoalInfo?) {
+        if (goal == null) {
+            _goal.value = null
+            return
+        }
+        _goal.value = com.lingshu.ui.util.GoalMode.GoalUi(
+            description = goal.description,
+            status = goal.status,
+            statusLabel = goal.statusLabel.ifBlank {
+                com.lingshu.ui.util.GoalMode.statusLabel(goal.status)
+            },
+            round = goal.round,
+            maxRounds = goal.maxRounds,
+            active = goal.active
+        )
+    }
+
+    private fun applyGoalFromEvents(events: List<ThreadEvent>) {
+        for (ev in events) {
+            if (!com.lingshu.ui.util.GoalMode.isGoalEvent(ev.kind)) continue
+            val payload = ev.payload
+            if (payload.isEmpty()) {
+                _goal.value = null
+            } else {
+                _goal.value = com.lingshu.ui.util.GoalMode.parseGoal(payload)
+            }
+        }
+    }
+
+    fun goalAction(action: String) {
+        viewModelScope.launch {
+            val result = repository.goalAction(threadId, action)
+            result.onSuccess { resp ->
+                applyGoalFromDetail(resp.goal)
+            }.onFailure { error ->
+                _sendError.value = error.message ?: "目标操作失败"
+            }
+        }
     }
 }
 

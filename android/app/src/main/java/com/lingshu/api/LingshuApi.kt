@@ -53,6 +53,16 @@ interface LingshuApi {
         @Path("id") threadId: String,
         @Body request: PlanActionRequest
     ): Response<ThreadSummary>
+
+    // 目标状态
+    @GET("/v1/threads/{id}/goal")
+    suspend fun getGoal(@Path("id") threadId: String): Response<GoalResponse>
+
+    @POST("/v1/threads/{id}/goal/action")
+    suspend fun goalAction(
+        @Path("id") threadId: String,
+        @Body request: GoalActionRequest
+    ): Response<GoalResponse>
     
     // 获取事件（长轮询）
     @GET("/v1/threads/{id}/events")
@@ -75,4 +85,8 @@ interface LingshuApi {
     // 修改设置（模型）
     @PATCH("/v1/settings")
     suspend fun updateSettings(@Body request: SetModelRequest): Response<StatusResponse>
+
+    // 修改审批模式
+    @PATCH("/v1/settings")
+    suspend fun updateApprovalMode(@Body request: SetApprovalModeRequest): Response<StatusResponse>
 }

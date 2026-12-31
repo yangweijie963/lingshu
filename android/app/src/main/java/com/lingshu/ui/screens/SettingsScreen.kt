@@ -113,6 +113,66 @@ fun SettingsScreen(
 
             HairlineDivider()
 
+            SettingsSectionTitle("权限")
+            Text(
+                text = "请求批准 / 帮我批准 / 完全访问（与电脑端同步）",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+            val approvalModes = listOf(
+                "ask" to "请求批准",
+                "approve_for_me" to "帮我批准",
+                "full" to "完全访问"
+            )
+            var approvalMode by remember {
+                mutableStateOf(status?.approvalMode?.ifBlank { "ask" } ?: "ask")
+            }
+            LaunchedEffect(status?.approvalMode) {
+                val mode = status?.approvalMode?.ifBlank { null }
+                if (mode != null) approvalMode = mode
+            }
+            Column(modifier = Modifier.padding(horizontal = 8.dp)) {
+                approvalModes.forEach { (mode, label) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = approvalMode == mode,
+                                onClick = {
+                                    approvalMode = mode
+                                    viewModel.setApprovalMode(mode)
+                                },
+                                role = Role.RadioButton
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = approvalMode == mode,
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = colors.textPrimary,
+                                unselectedColor = colors.textSecondary
+                            )
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(label, color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+                            if (mode == "approve_for_me") {
+                                Text(
+                                    "将由独立 AI 逐条审查高风险操作，低风险自动放行，存疑自动交你确认",
+                                    color = colors.textSecondary,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HairlineDivider()
+
             SettingsSectionTitle("外观")
             val modes = listOf(
                 AppearanceMode.SYSTEM to AppearanceMode.label(AppearanceMode.SYSTEM),

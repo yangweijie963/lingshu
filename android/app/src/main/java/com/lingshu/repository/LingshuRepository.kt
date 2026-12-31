@@ -130,6 +130,32 @@ class LingshuRepository {
         }
     }
 
+    suspend fun getGoal(threadId: String): Result<GoalResponse> {
+        return try {
+            val response = api().getGoal(threadId)
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception(parseError(response)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun goalAction(threadId: String, action: String): Result<GoalResponse> {
+        return try {
+            val response = api().goalAction(threadId, GoalActionRequest(action = action))
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception(parseError(response)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun getWorkspaceDiff(): Result<WorkspaceDiffResponse> {
         return try {
             val response = api().getWorkspaceDiff()
@@ -159,6 +185,19 @@ class LingshuRepository {
     suspend fun setModel(model: String): Result<StatusResponse> {
         return try {
             val response = api().updateSettings(SetModelRequest(model))
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception(parseError(response)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setApprovalMode(mode: String): Result<StatusResponse> {
+        return try {
+            val response = api().updateApprovalMode(SetApprovalModeRequest(mode))
             if (response.isSuccessful && response.body() != null) {
                 Result.success(response.body()!!)
             } else {

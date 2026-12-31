@@ -115,6 +115,15 @@ class SessionsViewModel(
         }
     }
 
+    fun setApprovalMode(mode: String) {
+        viewModelScope.launch {
+            val result = repository.setApprovalMode(mode)
+            result.onSuccess { status ->
+                _status.value = status
+            }
+        }
+    }
+
     fun clearModelSwitchState() {
         _modelSwitchState.value = ModelSwitchState.Idle
     }
